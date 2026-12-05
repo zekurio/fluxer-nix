@@ -355,7 +355,7 @@ let
     dep: dependencyUnits.${dep} or (lib.optional cfg.${dep}.enable "${unitName dep}.service");
 
   componentOptions =
-    name: c:
+    _: c:
     {
       enable = mkOption {
         type = types.bool;
@@ -418,7 +418,7 @@ let
     in
     lib.nameValuePair (unitName name) (
       mkIf ccfg.enable {
-        description = c.description;
+        inherit (c) description;
         wantedBy = [ "fluxer.target" ];
         partOf = [ "fluxer.target" ];
         after = [ "network-online.target" ] ++ deps;

@@ -1,5 +1,6 @@
 #!/usr/bin/env nix-shell
 #!nix-shell -i bash -p curl jq nix
+# shellcheck shell=bash
 # Pins fluxer-desktop to the newest stable Linux build.
 #
 # The version and tarball checksums come from the feed the app itself polls

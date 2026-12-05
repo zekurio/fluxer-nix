@@ -25,14 +25,19 @@ pkgs.testers.runNixOSTest {
         };
       };
 
-      # Secrets as a secret manager would leave them: owned by root, mode 0400.
-      environment.etc."fluxer/livekit-secret" = {
-        text = "${secret}\n";
-        mode = "0400";
-      };
-      environment.etc."fluxer/probe-secret" = {
-        text = "probe-value\n";
-        mode = "0400";
+      environment = {
+        # Secrets as a secret manager would leave them: owned by root, mode 0400.
+        etc = {
+          "fluxer/livekit-secret" = {
+            text = "${secret}\n";
+            mode = "0400";
+          };
+          "fluxer/probe-secret" = {
+            text = "probe-value\n";
+            mode = "0400";
+          };
+        };
+        systemPackages = [ pkgs.livekit-cli ];
       };
 
       # Records every request LiveKit sends to the webhook.
@@ -85,8 +90,6 @@ pkgs.testers.runNixOSTest {
           '';
         }
       ];
-
-      environment.systemPackages = [ pkgs.livekit-cli ];
     };
 
   testScript = ''

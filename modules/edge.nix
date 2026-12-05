@@ -16,7 +16,7 @@ let
     ;
 
   cfg = config.services.fluxer;
-  edge = cfg.edge;
+  inherit (cfg) edge;
   base = cfg.admin.basePath;
 
   proxy = targets: "import fluxer_upstream ${lib.concatStringsSep " " (lib.toList targets)}";

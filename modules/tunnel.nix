@@ -17,7 +17,7 @@ let
     ;
 
   cfg = config.services.fluxer;
-  tunnel = cfg.tunnel;
+  inherit (cfg) tunnel;
   wg = tunnel.wireguard;
 
   ipv4 = types.strMatching "([0-9]{1,3}\\.){3}[0-9]{1,3}";

@@ -1,5 +1,6 @@
 #!/usr/bin/env nix-shell
 #!nix-shell -i bash -p curl jq nix
+# shellcheck shell=bash
 # Pins the newest Fluxer server release in release.json.
 #
 # Upstream publishes every release as fluxer-release@<version> with a manifest

@@ -28,7 +28,7 @@ let
       description = "Run ${what} on this host for Fluxer.";
     };
 
-  s3 = cfg.s3;
+  inherit (cfg) s3;
   seaweed = s3.seaweedfs;
   weed = lib.getExe' seaweed.package "weed";
 
@@ -285,20 +285,53 @@ in
 
   config = mkMerge [
     {
-      services.fluxer.generate = {
-        FLUXER_SEARCH_API_KEY = "hex32";
-        FLUXER_S3_SECRET_ACCESS_KEY = "hex32";
-      }
-      // lib.optionalAttrs cfg.nats.createLocally { FLUXER_NATS_AUTH_TOKEN = "hex32"; }
-      # Read by Valkey itself; the services get it inside FLUXER_KV_URL.
-      // lib.optionalAttrs cfg.valkey.createLocally { FLUXER_KV_PASSWORD = "hex32"; }
-      // lib.optionalAttrs (cfg.postgres.createLocally && shared) {
-        FLUXER_POSTGRES_PASSWORD = "hex32";
-      };
+      services.fluxer = {
+        generate = {
+          FLUXER_SEARCH_API_KEY = "hex32";
+          FLUXER_S3_SECRET_ACCESS_KEY = "hex32";
+        }
+        // lib.optionalAttrs cfg.nats.createLocally { FLUXER_NATS_AUTH_TOKEN = "hex32"; }
+        # Read by Valkey itself; the services get it inside FLUXER_KV_URL.
+        // lib.optionalAttrs cfg.valkey.createLocally { FLUXER_KV_PASSWORD = "hex32"; }
+        // lib.optionalAttrs (cfg.postgres.createLocally && shared) {
+          FLUXER_POSTGRES_PASSWORD = "hex32";
+        };
 
-      services.fluxer.secrets.FLUXER_KV_URL = mkIf (cfg.valkey.passwordFile != null) (
-        lib.mkDefault kvUrlFile
-      );
+        secrets.FLUXER_KV_URL = mkIf (cfg.valkey.passwordFile != null) (lib.mkDefault kvUrlFile);
+
+        settings = mapDefaults (
+          {
+            FLUXER_DATABASE_BACKEND = "postgres";
+            FLUXER_POSTGRES_HOST = cfg.postgres.host;
+            FLUXER_POSTGRES_PORT = cfg.postgres.port;
+            FLUXER_POSTGRES_DATABASE = cfg.postgres.database;
+            FLUXER_POSTGRES_USERNAME = cfg.postgres.user;
+            FLUXER_KV_URL = cfg.valkey.url;
+            FLUXER_NATS_URL = cfg.nats.url;
+            FLUXER_NATS_JETSTREAM_URL = cfg.nats.url;
+            FLUXER_SVC_NATS_URL = cfg.nats.url;
+            FLUXER_SEARCH_ENGINE = "meilisearch";
+            FLUXER_SEARCH_URL = cfg.search.url;
+            FLUXER_S3_ENDPOINT = s3.endpoint;
+            FLUXER_S3_REGION = s3.region;
+            FLUXER_S3_FORCE_PATH_STYLE = s3.forcePathStyle;
+            FLUXER_S3_ACCESS_KEY_ID = s3.accessKeyId;
+            FLUXER_S3_BUCKET_CDN = s3.buckets.cdn;
+            FLUXER_S3_BUCKET_UPLOADS = s3.buckets.uploads;
+            FLUXER_S3_BUCKET_REPORTS = s3.buckets.reports;
+            FLUXER_S3_BUCKET_HARVESTS = s3.buckets.harvests;
+          }
+          // lib.optionalAttrs (s3.publicEndpoint != null) {
+            FLUXER_S3_PUBLIC_ENDPOINT = s3.publicEndpoint;
+          }
+          // lib.optionalAttrs cfg.postgres.createLocally {
+            FLUXER_POSTGRES_SSL = false;
+            # Peer authentication over the socket. The API refuses a production
+            # configuration without a password unless it is given a URL.
+            FLUXER_POSTGRES_URL = "postgresql://${cfg.postgres.user}@${lib.escapeURL cfg.postgres.host}/${cfg.postgres.database}";
+          }
+        );
+      };
 
       assertions = [
         {
@@ -354,39 +387,6 @@ in
             ${lib.escapeShellArg (lib.concatStringsSep "://" (lib.tail kvUrl))} >${kvUrlFile}
         '';
       };
-
-      services.fluxer.settings = mapDefaults (
-        {
-          FLUXER_DATABASE_BACKEND = "postgres";
-          FLUXER_POSTGRES_HOST = cfg.postgres.host;
-          FLUXER_POSTGRES_PORT = cfg.postgres.port;
-          FLUXER_POSTGRES_DATABASE = cfg.postgres.database;
-          FLUXER_POSTGRES_USERNAME = cfg.postgres.user;
-          FLUXER_KV_URL = cfg.valkey.url;
-          FLUXER_NATS_URL = cfg.nats.url;
-          FLUXER_NATS_JETSTREAM_URL = cfg.nats.url;
-          FLUXER_SVC_NATS_URL = cfg.nats.url;
-          FLUXER_SEARCH_ENGINE = "meilisearch";
-          FLUXER_SEARCH_URL = cfg.search.url;
-          FLUXER_S3_ENDPOINT = s3.endpoint;
-          FLUXER_S3_REGION = s3.region;
-          FLUXER_S3_FORCE_PATH_STYLE = s3.forcePathStyle;
-          FLUXER_S3_ACCESS_KEY_ID = s3.accessKeyId;
-          FLUXER_S3_BUCKET_CDN = s3.buckets.cdn;
-          FLUXER_S3_BUCKET_UPLOADS = s3.buckets.uploads;
-          FLUXER_S3_BUCKET_REPORTS = s3.buckets.reports;
-          FLUXER_S3_BUCKET_HARVESTS = s3.buckets.harvests;
-        }
-        // lib.optionalAttrs (s3.publicEndpoint != null) {
-          FLUXER_S3_PUBLIC_ENDPOINT = s3.publicEndpoint;
-        }
-        // lib.optionalAttrs cfg.postgres.createLocally {
-          FLUXER_POSTGRES_SSL = false;
-          # Peer authentication over the socket. The API refuses a production
-          # configuration without a password unless it is given a URL.
-          FLUXER_POSTGRES_URL = "postgresql://${cfg.postgres.user}@${lib.escapeURL cfg.postgres.host}/${cfg.postgres.database}";
-        }
-      );
 
     }
 
@@ -537,7 +537,7 @@ in
       ];
       services.meilisearch = {
         enable = true;
-        listenAddress = backing.listenAddress;
+        inherit (backing) listenAddress;
         listenPort = cfg.search.port;
         masterKeyFile = searchKey;
         settings = {

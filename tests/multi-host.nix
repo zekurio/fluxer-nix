@@ -8,7 +8,7 @@
 let
   inherit (pkgs) lib;
   domain = "chat.example.test";
-  keys = import "${pkgs.path}/nixos/tests/wireguard/snakeoil-keys.nix";
+  keys = import (pkgs.path + "/nixos/tests/wireguard/snakeoil-keys.nix");
   tunnel = {
     server = {
       address = "10.77.0.1";
