@@ -1,4 +1,4 @@
-# Builds one crate of the Rust workspace from the commit of its component.
+# Builds one crate of the Rust workspace from the pinned release.
 {
   lib,
   rustPlatform,
@@ -9,7 +9,6 @@
 
 {
   pname,
-  component,
   crate,
   features ? [ ],
   description,
@@ -18,19 +17,15 @@
   ...
 }@args:
 
-let
-  c = fluxerRelease.component component;
-in
 rustPlatform.buildRustPackage (
   removeAttrs args [
-    "component"
     "crate"
     "features"
     "description"
   ]
   // {
     inherit pname;
-    inherit (c) version src cargoDeps;
+    inherit (fluxerRelease) version src cargoDeps;
 
     # rustls uses aws-lc-rs. cargoSetupHook sets AWS_LC_SYS_USE_SYSTEM=1, so
     # aws-lc-sys finds this one with pkg-config instead of building its

@@ -9,13 +9,11 @@
 }:
 
 let
-  component = fluxerRelease.component "fluxer-static";
-
   # Upstream's script downloads the dictionaries from npm and checks them
   # against spellcheck-dictionaries.sha256.
   spellcheckDictionaries = stdenvNoCC.mkDerivation {
-    name = "fluxer-spellcheck-dictionaries-${component.version}";
-    inherit (component) src;
+    name = "fluxer-spellcheck-dictionaries-${fluxerRelease.version}";
+    inherit (fluxerRelease) src;
     nativeBuildInputs = [
       cacert
       curl
@@ -28,13 +26,13 @@ let
     dontFixup = true;
     impureEnvVars = lib.fetchers.proxyImpureEnvVars;
     outputHashMode = "recursive";
-    outputHash = component.hashes.spellcheckDictionaries;
-    outputHashAlgo = if component.hashes.spellcheckDictionaries == "" then "sha256" else null;
+    outputHash = fluxerRelease.hashes.spellcheckDictionaries;
+    outputHashAlgo = if fluxerRelease.hashes.spellcheckDictionaries == "" then "sha256" else null;
   };
 in
 stdenvNoCC.mkDerivation {
   pname = "fluxer-static";
-  inherit (component) version src;
+  inherit (fluxerRelease) version src;
   inherit spellcheckDictionaries;
 
   dontConfigure = true;

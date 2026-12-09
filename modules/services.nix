@@ -34,6 +34,7 @@ let
   # The shared secrets each service reads, from upstream's configuration
   # loaders. Recheck them when the release changes.
   apiSecrets = fluxer [
+    "ADDRESS_HASH_SECRET"
     "ADMIN_OAUTH_CLIENT_SECRET"
     # Only checked to be present.
     "ADMIN_SECRET_KEY_BASE"
@@ -194,9 +195,9 @@ let
         # an address other gateways reach.
         FLUXER_ERLANG_DIST_INTERFACE = "{127,0,0,1}";
         ERL_DIST_PORT = cfg.gateway.distributionPort;
-        # Where the release writes its generated vm.args and sys.config, and
-        # the entrypoint the cookie, as .erlang.cookie.
-        RELX_OUT_FILE_PATH = "/run/fluxer-gateway";
+        # Where the entrypoint writes its generated vm.args, crash dump and
+        # cookie (.erlang.cookie).
+        FLUXER_GATEWAY_RUN_DIR = "/run/fluxer-gateway";
         HOME = "/run/fluxer-gateway";
       };
       secrets = fluxer [
@@ -290,6 +291,7 @@ let
       secrets = fluxer [
         "ADMIN_OAUTH_CLIENT_SECRET"
         "ADMIN_SECRET_KEY_BASE"
+        "ADMIN_SSO_CLIENT_SECRET"
       ];
       after = [ "api" ];
     };

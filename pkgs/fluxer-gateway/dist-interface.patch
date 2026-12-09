@@ -1,26 +1,27 @@
 --- a/fluxer_gateway/config/vm.args.src
 +++ b/fluxer_gateway/config/vm.args.src
-@@ -21,4 +21,5 @@
+@@ -25,5 +25,6 @@
  -kernel logger_level warning
  -kernel inet_dist_listen_min ${FLUXER_ERLANG_DIST_PORT}
  -kernel inet_dist_listen_max ${FLUXER_ERLANG_DIST_PORT}
 +-kernel inet_dist_use_interface ${FLUXER_ERLANG_DIST_INTERFACE}
  -kernel prevent_overlapping_partitions false
+ -kernel connect_all ${FLUXER_ERLANG_CONNECT_ALL:-true}
 --- a/fluxer_gateway/scripts/docker_entrypoint.sh
 +++ b/fluxer_gateway/scripts/docker_entrypoint.sh
-@@ -57,6 +57,11 @@
- is_positive_int "${FLUXER_ERLANG_SCHEDULERS_MAX:-}" || FLUXER_ERLANG_SCHEDULERS_MAX=16
- : "${FLUXER_ERLANG_NODE_NAME:=fluxer_gateway@127.0.0.1}"
+@@ -112,6 +112,11 @@
+ is_positive_int "${FLUXER_ERLANG_SCHEDULERS_MIN:-}" || FLUXER_ERLANG_SCHEDULERS_MIN=2
+ is_positive_int "${FLUXER_ERLANG_SCHEDULERS_MAX:-}" || FLUXER_ERLANG_SCHEDULERS_MAX="$default_schedulers_max"
  : "${FLUXER_ERLANG_DIST_PORT:=8081}"
 +# The address of the distribution port, as an Erlang tuple. Set in vm.args
-+# rather than on the command line, so the release's own tools connect there.
++# rather than on the command line, so the node binds only that interface.
 +if [ -z "${FLUXER_ERLANG_DIST_INTERFACE:-}" ]; then
 +	FLUXER_ERLANG_DIST_INTERFACE='{0,0,0,0}'
 +fi
- node_name_file=/opt/fluxer_gateway/node_name
- 
- if [ -n "${FLUXER_ERLANG_NODE_NAME_PREFIX:-}" ]; then
-@@ -114,6 +119,7 @@
+ : "${FLUXER_GATEWAY_SYS_CONFIG:=$gateway_home/config/sys.config}"
+ : "${ERL_CRASH_DUMP:=$run_dir/erl_crash.dump}"
+ export ERL_CRASH_DUMP
+@@ -211,6 +216,7 @@
  )
  unset FLUXER_ERLANG_COOKIE FLUXER_ERLANG_COOKIE_FILE
  export FLUXER_ERLANG_DIST_PORT

@@ -1,0 +1,44 @@
+--- a/fluxer_gateway/src/fluxer_gateway/app/status.gleam
++++ b/fluxer_gateway/src/fluxer_gateway/app/status.gleam
+@@ -435,16 +435,24 @@
+ }
+ 
+ pub fn supervised(settings: Settings) -> supervision.ChildSpecification(Nil) {
+-  listening(settings.status_port, listener_name())
++  listening_on(settings.bind_host, settings.status_port, listener_name())
+ }
+ 
+ pub fn listening(port: Int, name) -> supervision.ChildSpecification(Nil) {
++  listening_on(listen_interface, port, name)
++}
++
++fn listening_on(
++  interface: String,
++  port: Int,
++  name,
++) -> supervision.ChildSpecification(Nil) {
+   server.supervised(
+-    listen_interface,
++    interface,
+     port,
+     name,
+     fn(incoming) { server.Respond(handle(incoming)) },
+-    log_listening,
++    log_listening(interface, _),
+   )
+ }
+ 
+@@ -457,11 +465,11 @@
+   env.process_name("fluxer_gateway_status_listener")
+ }
+ 
+-fn log_listening(port: Int) -> Nil {
++fn log_listening(interface: String, port: Int) -> Nil {
+   logging.log(
+     logging.Info,
+     "Gateway status listening on "
+-      <> listen_interface
++      <> interface
+       <> ":"
+       <> int.to_string(port),
+   )

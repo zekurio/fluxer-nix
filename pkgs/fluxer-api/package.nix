@@ -10,12 +10,9 @@
   fluxerRelease,
 }:
 
-let
-  component = fluxerRelease.component "fluxer-api";
-in
 stdenv.mkDerivation (finalAttrs: {
   pname = "fluxer-api";
-  inherit (component) version src;
+  inherit (fluxerRelease) version src;
 
   # The worker's metrics server listens on FLUXER_API_HOST too, like the API.
   # Upstream has it listen on every address.
@@ -31,7 +28,7 @@ stdenv.mkDerivation (finalAttrs: {
       ;
     pnpm = pnpm_11;
     fetcherVersion = 5;
-    hash = component.hashes.pnpmDeps;
+    hash = fluxerRelease.hashes.apiPnpmDeps;
   };
 
   nativeBuildInputs = [

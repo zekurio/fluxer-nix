@@ -1,15 +1,10 @@
 --- a/fluxer_api/src/api/worker/WorkerMain.ts
 +++ b/fluxer_api/src/api/worker/WorkerMain.ts
-@@ -81,7 +81,11 @@
+@@ -76,6 +76,7 @@
  function startWorkerMetricsServer(port: number): ServerType {
- 	const app = new Hono();
- 	app.get('/_metrics', createRegisteredMetricsHandler());
--	return createServer(app, {port, onListen: (info) => Logger.info({port: info.port}, 'Worker metrics listening')});
-+	return createServer(app, {
-+		port,
+ 	return createServer(createMetricsPortApp(renderRegisteredMetricsText), {
+ 		port,
 +		hostname: Config.host,
-+		onListen: (info) => Logger.info({port: info.port}, 'Worker metrics listening'),
-+	});
+ 		onListen: (info) => Logger.info({port: info.port}, 'Worker metrics listening'),
+ 	});
  }
- 
- function registerCronJobs(cron: CronScheduler, jobsStreamMaxAgeMs: number, kvClient: IKVProvider): void {

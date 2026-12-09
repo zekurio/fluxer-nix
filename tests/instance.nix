@@ -85,7 +85,7 @@ pkgs.testers.runNixOSTest {
           print(json.dumps(discovery, indent=2)[:2000])
 
       with subtest("services listen on loopback only"):
-          for port in [8080, 8081, ${toString gateway.distributionPort}]:
+          for port in [8080, 8081, 8082, ${toString gateway.distributionPort}]:
               server.succeed(f"ss -Htln 'sport = :{port}' | grep -q '127.0.0.1:{port}'")
               server.fail(f"ss -Htln 'sport = :{port}' | grep -Eq '(0\\.0\\.0\\.0|\\[::\\]|\\*):{port}'")
           # No epmd: the release gives the node its distribution port.
