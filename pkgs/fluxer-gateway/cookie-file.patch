@@ -4,14 +4,14 @@
  # SPDX-License-Identifier: AGPL-3.0-or-later
  -name ${FLUXER_ERLANG_NODE_NAME}
 --setcookie ${FLUXER_ERLANG_COOKIE}
- +A1
- +P 262144
- +Q 65536
+ -config ${FLUXER_GATEWAY_SYS_CONFIG}
+ -start_epmd false
+ -erl_epmd_port ${FLUXER_ERLANG_DIST_PORT}
 --- a/fluxer_gateway/scripts/docker_entrypoint.sh
 +++ b/fluxer_gateway/scripts/docker_entrypoint.sh
-@@ -106,7 +106,13 @@
- fi
+@@ -200,7 +200,13 @@
  
+ export FLUXER_ERLANG_CONNECT_ALL
  export FLUXER_ERLANG_NODE_NAME
 -export FLUXER_ERLANG_COOKIE
 +# The node reads its cookie from $HOME/.erlang.cookie, which keeps it off
@@ -24,3 +24,11 @@
  export FLUXER_ERLANG_DIST_PORT
  export FLUXER_ERLANG_SCHEDULERS
  export FLUXER_ERLANG_DIRTY_CPU_SCHEDULERS
+@@ -209,7 +215,6 @@
+ 
+ render_vm_args
+ chmod 600 "$vm_args_file"
+-unset FLUXER_ERLANG_COOKIE
+ 
+ ERL_FLAGS="-args_file $vm_args_file${ERL_FLAGS:+ $ERL_FLAGS}"
+ export ERL_FLAGS

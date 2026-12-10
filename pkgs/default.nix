@@ -15,7 +15,6 @@ in
 
   fluxer-admin = rustService {
     pname = "fluxer-admin";
-    component = "fluxer-admin";
     crate = "fluxer_admin";
     description = "Fluxer admin panel";
     # build.rs compiles the stylesheet with the Tailwind CLI.
@@ -24,14 +23,12 @@ in
 
   fluxer-app-proxy = rustService {
     pname = "fluxer-app-proxy";
-    component = "fluxer-app-proxy-self-hosted";
     crate = "fluxer_app_proxy";
     description = "Fluxer web app server";
   };
 
   fluxer-media-proxy = rustService {
     pname = "fluxer-media-proxy";
-    component = "fluxer-media-proxy";
     crate = "fluxer-media-proxy";
     description = "Fluxer media proxy: uploads, thumbnails and transcoding";
     nativeBuildInputs = [ pkgs.pkg-config ];
@@ -48,21 +45,18 @@ in
 
   fluxer-push = rustService {
     pname = "fluxer-push";
-    component = "fluxer-push";
     crate = "fluxer-push";
     description = "Fluxer push notification service";
   };
 
   fluxer-gifs = rustService {
     pname = "fluxer-gifs";
-    component = "fluxer-gifs";
     crate = "fluxer-gifs";
     description = "Fluxer GIF search service";
   };
 
   fluxer-messages = rustService {
     pname = "fluxer-messages";
-    component = "fluxer-messages";
     crate = "fluxer-messages";
     features = [ "scylla" ];
     description = "Fluxer message storage service";
@@ -70,21 +64,18 @@ in
 
   fluxer-snowflakes = rustService {
     pname = "fluxer-snowflakes";
-    component = "fluxer-snowflakes";
     crate = "fluxer-snowflakes";
     description = "Fluxer ID allocation service";
   };
 
   fluxer-unfurl = rustService {
     pname = "fluxer-unfurl";
-    component = "fluxer-unfurl";
     crate = "fluxer-unfurl";
     description = "Fluxer link preview service";
   };
 
   fluxer-users = rustService {
     pname = "fluxer-users";
-    component = "fluxer-users";
     crate = "fluxer-users";
     features = [ "scylla" ];
     description = "Fluxer user service";

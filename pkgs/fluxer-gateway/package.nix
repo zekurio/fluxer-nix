@@ -1,93 +1,73 @@
-# The realtime gateway: an Erlang release with two Rust NIFs.
+# The realtime gateway: a Gleam/Erlang shipment with a Rust NIF.
 {
   lib,
   stdenv,
-  callPackage,
-  beamPackages,
+  beam,
+  gleam,
   cargo,
   rustc,
-  git,
   cacert,
   coreutils,
   gawk,
-  gnugrep,
-  gnused,
   makeWrapper,
-  zstd,
   fluxerRelease,
 }:
 
 let
-  component = fluxerRelease.component "fluxer-gateway";
-  inherit (beamPackages) erlang rebar3;
+  erlang = beam.interpreters.erlang_29;
 
-  fluxer-ci = callPackage ../fluxer/fluxer-ci.nix { inherit component; };
-
-  # Plugins for formatting, linting and auditing. rebar3 would fetch them on
-  # every run, and the release does not need them.
-  dropProjectPlugins = ''
-    sed -i '/^{project_plugins, \[/,/^\]}\./d' fluxer_gateway/rebar.config
-  '';
-
-  # Hex packages and the one git dependency, as rebar3 checkouts.
-  rebarDeps = stdenv.mkDerivation {
-    name = "fluxer-gateway-deps-${component.version}";
-    inherit (component) src;
+  # Hex packages locked in fluxer_gateway/manifest.toml.
+  gleamDeps = stdenv.mkDerivation {
+    name = "fluxer-gateway-gleam-deps-${fluxerRelease.version}";
+    inherit (fluxerRelease) src;
     nativeBuildInputs = [
       cacert
-      erlang
-      git
-      rebar3
+      gleam
     ];
-    postPatch = dropProjectPlugins + ''
-      # The NIF build runs as a compile hook, not during get-deps.
-      sed -i '/^{pre_hooks,/d' fluxer_gateway/rebar.config
-    '';
     dontConfigure = true;
     buildPhase = ''
       cd fluxer_gateway
-      HOME=$TMPDIR rebar3 get-deps
+      HOME=$TMPDIR XDG_CACHE_HOME=$TMPDIR/.cache gleam deps download
     '';
     installPhase = ''
-      mkdir -p $out
-      cp -r _build/default/lib/. $out/
-      find $out -name .git -prune -exec rm -rf {} +
-      rm -rf $out/fluxer_gateway
-      # A git_subdir dependency lands one level down, where rebar3 does not
-      # take it for a checkout.
-      for dep in $out/*; do
-        name=$(basename "$dep")
-        if [ ! -e "$dep/src" ] && [ -d "$dep/$name/src" ]; then
-          mv "$dep/$name" "$dep.flat"
-          rm -r "$dep"
-          mv "$dep.flat" "$dep"
-        fi
-      done
+      cp -r build/packages $out
+      # Gleam writes packages.toml from a HashMap, so key order varies per run.
+      # Sort entries within each TOML section so the FOD hash is deterministic.
+      awk '
+        function flush() {
+          if (buf != "") {
+            printf "%s", buf | "LC_ALL=C sort"
+            close("LC_ALL=C sort")
+            buf = ""
+          }
+        }
+        /^\[/ || /^[[:space:]]*$/ { flush(); print; next }
+        { buf = buf $0 "\n" }
+        END { flush() }
+      ' build/packages/packages.toml >"$out/packages.toml"
     '';
     dontFixup = true;
     impureEnvVars = lib.fetchers.proxyImpureEnvVars;
     outputHashMode = "recursive";
-    outputHash = component.hashes.rebarDeps;
-    outputHashAlgo = if component.hashes.rebarDeps == "" then "sha256" else null;
+    outputHash = fluxerRelease.hashes.gatewayGleamDeps;
+    outputHashAlgo = if fluxerRelease.hashes.gatewayGleamDeps == "" then "sha256" else null;
   };
+
+  nifCargoDeps = fluxerRelease.cargoDepsFor "gatewayNifCargoDeps" "fluxer_gateway/rust";
 in
 stdenv.mkDerivation {
   pname = "fluxer-gateway";
-  inherit (component) version src;
+  inherit (fluxerRelease) version src;
 
-  inherit rebarDeps;
-  memberListNifCargoDeps = component.cargoDepsFor "memberListNifCargoDeps" "fluxer_gateway/native/guild_member_list_oset_nif";
-  markdownNifCargoDeps = component.cargoDepsFor "markdownNifCargoDeps" "fluxer_gateway/native/push_markdown_plaintext_nif";
+  inherit gleamDeps nifCargoDeps;
 
   nativeBuildInputs = [
     cargo
     erlang
+    gleam
     makeWrapper
-    rebar3
     rustc
   ];
-
-  env.FLUXER_CI_BIN = lib.getExe fluxer-ci;
 
   patches = [
     # The entrypoint writes the cookie to $HOME/.erlang.cookie in place of
@@ -96,24 +76,16 @@ stdenv.mkDerivation {
     # FLUXER_ERLANG_DIST_INTERFACE, the address of the distribution port,
     # which defaults to every address as before.
     ./dist-interface.patch
-    # The rollout config is fetched once, 2 s after start. If the API is not
-    # up yet, the gateway keeps the defaults until the config next changes.
-    ./retry-rollout-config.patch
+    # The status/metrics server listens on FLUXER_GATEWAY_BIND_HOST too, like
+    # the gateway listener. Upstream has it listen on every address.
+    ./status-bind-host.patch
   ];
-
-  postPatch = dropProjectPlugins + ''
-    patchShebangs tools/ci/run.sh
-  '';
 
   configurePhase = ''
     runHook preConfigure
 
-    mkdir -p "$NIX_BUILD_TOP/cargo-vendor"
-    for deps in $memberListNifCargoDeps $markdownNifCargoDeps; do
-      for crate in "$deps"/source-registry-0/*; do
-        ln -sfn "$crate" "$NIX_BUILD_TOP/cargo-vendor/$(basename "$crate")"
-      done
-    done
+    # Not cargoSetupHook: zstd-safe uses experimental APIs that require
+    # building the vendored static libzstd rather than linking pkg-config zstd.
     export CARGO_HOME="$NIX_BUILD_TOP/cargo-home"
     mkdir -p "$CARGO_HOME"
     cat >"$CARGO_HOME/config.toml" <<EOF
@@ -121,75 +93,139 @@ stdenv.mkDerivation {
     replace-with = "vendored"
 
     [source.vendored]
-    directory = "$NIX_BUILD_TOP/cargo-vendor"
+    directory = "$nifCargoDeps/source-registry-0"
 
     [net]
     offline = true
     EOF
 
-    cd fluxer_gateway
-    mkdir _checkouts
-    cp -r $rebarDeps/. _checkouts/
-    chmod -R u+w _checkouts
-    patchShebangs _checkouts
-
-    # ezstd's build clones zstd v1.5.7 and builds its static library, unless
-    # the library is already there. nixpkgs' zstd source is that release.
-    ezstd_zstd=_checkouts/ezstd/_build/deps/zstd
-    mkdir -p $(dirname $ezstd_zstd)
-    cp -r ${zstd.src} $ezstd_zstd
-    chmod -R u+w $ezstd_zstd
-    make -C $ezstd_zstd lib-release CFLAGS="-O2 -fPIC" -j$NIX_BUILD_CORES
-    rm -f $ezstd_zstd/lib/*.so $ezstd_zstd/lib/*.so.*
-
-    cp config/sys.config.template config/sys.config
+    mkdir -p fluxer_gateway/build
+    cp -r $gleamDeps fluxer_gateway/build/packages
+    chmod -R u+w fluxer_gateway/build/packages
 
     runHook postConfigure
   '';
 
   buildPhase = ''
     runHook preBuild
-    HOME=$TMPDIR REBAR_OFFLINE=1 rebar3 as prod release
+
+    (cd fluxer_gateway/rust && cargo build --locked --release -p gateway_nif)
+    mkdir -p fluxer_gateway/priv
+    cp fluxer_gateway/rust/target/release/libgateway_nif.so fluxer_gateway/priv/gateway_nif.so
+
+    (cd fluxer_gateway && HOME=$TMPDIR XDG_CACHE_HOME=$TMPDIR/.cache gleam export erlang-shipment)
+
     runHook postBuild
   '';
 
-  # Upstream's entrypoint sizes the schedulers, reads the cookie from
-  # FLUXER_ERLANG_COOKIE_FILE into $HOME/.erlang.cookie and starts the release
-  # in the foreground.
   installPhase = ''
     runHook preInstall
 
-    rel=$out/lib/fluxer_gateway
-    mkdir -p $out/lib $out/bin
-    cp -r _build/prod/rel/fluxer_gateway $rel
-    mv $rel/bin/fluxer_gateway $rel/bin/fluxer_gateway.real
-    install -m755 scripts/fluxer_gateway_release_wrapper.sh $rel/bin/fluxer_gateway
-    install -m755 scripts/docker_entrypoint.sh $out/bin/fluxer-gateway
-    substituteInPlace $out/bin/fluxer-gateway \
-      --replace-fail /opt/fluxer_gateway/node_name '"$RELX_OUT_FILE_PATH/node_name"' \
-      --replace-fail /opt/fluxer_gateway/bin/fluxer_gateway $rel/bin/fluxer_gateway
-    substituteInPlace $rel/bin/fluxer_gateway \
-      --replace-fail '"$script_dir/../node_name"' '"$RELX_OUT_FILE_PATH/node_name"'
-    patchShebangs $out/bin $rel/bin
+    gw=$out/lib/fluxer_gateway
+    mkdir -p $out/bin $gw
+    cp -r fluxer_gateway/build/erlang-shipment/. $gw/
+    rm -f $gw/entrypoint.sh $gw/entrypoint.ps1
+    find $gw -depth -type d -name include -exec rm -rf {} +
+    find $gw -type f ! -name '*.beam' ! -name '*.app' ! -path "$gw/fluxer_gateway/priv/gateway_nif.so" -delete
+    find $gw -depth -type d -empty -delete
+    erl -noshell -eval "Files = filelib:wildcard(\"$gw/*/ebin/*.beam\"), {ok, _} = beam_lib:strip_files(Files), halt()."
+    test -f $gw/fluxer_gateway/priv/gateway_nif.so
+
+    mkdir -p $gw/config
+    install -m644 fluxer_gateway/config/vm.args.src fluxer_gateway/config/sys.config $gw/config/
+    install -m755 fluxer_gateway/scripts/docker_entrypoint.sh $out/bin/fluxer-gateway
+    patchShebangs $out/bin/fluxer-gateway
+
+    cat >$out/bin/fluxer-gateway-ctl <<'EOF'
+    #!/bin/sh
+    set -eu
+
+    node="''${FLUXER_ERLANG_NODE_NAME:-fluxer_gateway@127.0.0.1}"
+    port="''${FLUXER_ERLANG_DIST_PORT:-8081}"
+    host="''${node#*@}"
+    ctl_name="ctl_$$@''${host}"
+
+    cmd="''${1:-}"
+    if [ -z "$cmd" ]; then
+      echo "usage: fluxer-gateway-ctl <ping|pid|rpc <module> <function> [args...]>" >&2
+      exit 64
+    fi
+    shift
+
+    run_erl() {
+      exec erl -noshell -hidden \
+        -name "$ctl_name" \
+        -dist_listen false \
+        -start_epmd false \
+        -erl_epmd_port "$port" \
+        "$@"
+    }
+
+    case "$cmd" in
+      ping)
+        run_erl -eval '
+          [TargetStr] = init:get_plain_arguments(),
+          case net_adm:ping(list_to_atom(TargetStr)) of
+            pong -> io:format("pong~n"), halt(0);
+            pang -> io:format(standard_error, "Node is not responding to pings.~n", []), halt(1)
+          end.
+        ' -extra "$node"
+        ;;
+      pid)
+        run_erl -eval '
+          [TargetStr] = init:get_plain_arguments(),
+          case rpc:call(list_to_atom(TargetStr), os, getpid, []) of
+            {badrpc, Reason} -> io:format(standard_error, "RPC failed: ~p~n", [Reason]), halt(1);
+            Pid -> io:format("~s~n", [Pid]), halt(0)
+          end.
+        ' -extra "$node"
+        ;;
+      rpc)
+        if [ "$#" -lt 2 ]; then
+          echo "usage: fluxer-gateway-ctl rpc <module> <function> [args...]" >&2
+          exit 64
+        fi
+        run_erl -eval '
+          [TargetStr, ModStr, FunStr | Args] = init:get_plain_arguments(),
+          case rpc:call(list_to_atom(TargetStr), list_to_atom(ModStr), list_to_atom(FunStr), Args) of
+            {badrpc, Reason} -> io:format(standard_error, "RPC failed: ~p~n", [Reason]), halt(1);
+            Result -> io:format("~p~n", [Result]), halt(0)
+          end.
+        ' -extra "$node" "$@"
+        ;;
+      *)
+        echo "unknown command: $cmd" >&2
+        exit 64
+        ;;
+    esac
+    EOF
+    chmod 755 $out/bin/fluxer-gateway-ctl
+    patchShebangs $out/bin/fluxer-gateway-ctl
 
     runHook postInstall
   '';
 
   postFixup = ''
     wrapProgram $out/bin/fluxer-gateway \
+      --set-default FLUXER_GATEWAY_HOME "$out/lib/fluxer_gateway" \
       --prefix PATH : ${
         lib.makeBinPath [
           coreutils
+          erlang
           gawk
-          gnugrep
-          gnused
+        ]
+      }
+    wrapProgram $out/bin/fluxer-gateway-ctl \
+      --prefix PATH : ${
+        lib.makeBinPath [
+          coreutils
+          erlang
         ]
       }
   '';
 
   passthru = {
-    inherit fluxer-ci;
-    inherit (component) cargoDeps;
+    inherit erlang;
   };
 
   meta = {

@@ -33,18 +33,15 @@ let
   ];
   runuser = "${pkgs.util-linux}/bin/runuser";
   ctl = pkgs.writeShellScriptBin "fluxer-gateway-ctl" ''
-    # The release's commands for a running gateway, such as ping, pid and
-    # rpc, as its user and with its node settings. Run it as root.
+    # Commands for a running gateway, such as ping, pid and rpc, as its user
+    # and with its node settings. Run it as root.
     set -eu
-    out=$(${runuser} -u ${cfg.user} -g ${cfg.group} -- mktemp -d)
-    trap 'rm -rf "$out"' EXIT
-    ${runuser} -u ${cfg.user} -g ${cfg.group} -- env ${
+    exec ${runuser} -u ${cfg.user} -g ${cfg.group} -- env ${
       lib.concatMapStringsSep " " (
         name: lib.escapeShellArg "${name}=${lib.replaceStrings [ "%%" ] [ "%" ] unitEnv.${name}}"
       ) toolEnv
     } \
-      RELX_OUT_FILE_PATH="$out" RELX_REPLACE_OS_VARS=true \
-      ${cfg.gateway.package}/lib/fluxer_gateway/bin/fluxer_gateway "$@"
+      ${cfg.gateway.package}/bin/fluxer-gateway-ctl "$@"
   '';
 in
 {

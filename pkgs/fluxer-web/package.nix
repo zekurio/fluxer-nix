@@ -10,21 +10,17 @@
   rustc,
   lld,
   llvmPackages,
-  wasm-bindgen-cli_0_2_128,
+  wasm-bindgen-cli_0_2_130,
   brotli,
   fluxerRelease,
 }:
 
 let
-  # The web app ships inside the self-hosted app-proxy image.
-  component = fluxerRelease.component "fluxer-app-proxy-self-hosted";
-  inherit (component) hashes;
-
-  fluxer-ci = callPackage ../fluxer/fluxer-ci.nix { inherit component; };
+  fluxer-ci = callPackage ../fluxer/fluxer-ci.nix { inherit fluxerRelease; };
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "fluxer-web";
-  inherit (component) version src;
+  inherit (fluxerRelease) version src cargoDeps;
 
   # The same install the upstream image does.
   pnpmWorkspaces = [ "fluxer_app..." ];
@@ -37,12 +33,8 @@ stdenv.mkDerivation (finalAttrs: {
       ;
     pnpm = pnpm_11;
     fetcherVersion = 5;
-    hash = hashes.pnpmDeps;
+    hash = fluxerRelease.hashes.webPnpmDeps;
   };
-
-  # The WASM step builds three crates of the root workspace: the markdown
-  # parser, libfluxcore and libfluxwebp.
-  inherit (component) cargoDeps;
 
   nativeBuildInputs = [
     brotli
@@ -52,11 +44,14 @@ stdenv.mkDerivation (finalAttrs: {
     pnpmConfigHook
     pnpm_11
     rustc
-    wasm-bindgen-cli_0_2_128
+    wasm-bindgen-cli_0_2_130
   ];
 
   env = {
     BUILD_VERSION = finalAttrs.version;
+    FLUXER_SELF_HOSTED = "true";
+    PUBLIC_ASSET_BASE_URL = "";
+    BUNDLE_LOCAL_ASSETS = "true";
     FLUXER_CI_BIN = lib.getExe fluxer-ci;
     # The C parts of libfluxwebp and libfluxcore. The wrapped compiler adds
     # flags for the host.

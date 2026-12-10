@@ -280,8 +280,8 @@ as the [tunnel](#tunnel). Upstream's Helm chart relies on the cluster network
 the same way. With no epmd, every node uses the one distribution port,
 `services.fluxer.gateway.distributionPort`.
 
-`fluxer-gateway-ctl`, run as root on a gateway host, runs the release's own
-commands against the running node, for example `fluxer-gateway-ctl ping` or
+`fluxer-gateway-ctl`, run as root on a gateway host, runs `ping`, `pid` or
+`rpc` against the running node, for example `fluxer-gateway-ctl ping` or
 `fluxer-gateway-ctl rpc erlang nodes`.
 
 ### Tunnel
@@ -445,19 +445,17 @@ still reports the UDP port in that case.
 
 ### Pinned release
 
-Upstream releases an instance as a set of component images,
-`fluxer-release@<version>`. A component that did not change keeps its earlier
-build, so one release can span several source commits. `pkgs/fluxer/release.json`
-records each component's version and commit from the release manifest, and
-every package builds from the commit upstream built its image from.
+Upstream publishes every server release as `fluxer-release@<version>`, built
+from a single commit on `main`. `pkgs/fluxer/release.json` records the version,
+commit and fixed-output dependency hashes for every server package.
 
 ```sh
 ./pkgs/fluxer/update.sh
 ```
 
-The script pins the newest release, prefetches each new commit, and refetches
-the dependency hashes (Cargo vendor directories, pnpm stores, rebar3
-dependencies, spellcheck dictionaries) of components whose commit changed.
+The script pins the newest release, prefetches the commit, and refetches the
+dependency hashes (Cargo vendor directories, pnpm stores, Gleam packages,
+spellcheck dictionaries) when the commit changes.
 
 ### Automatic updates
 
@@ -477,7 +475,7 @@ retries from main and replaces the branch.
 | Package | Built from |
 | --- | --- |
 | `fluxer-api` | TypeScript, bundled with esbuild; also provides `fluxer-worker` |
-| `fluxer-gateway` | Erlang release with two Rust NIFs, wrapped in upstream's entrypoint |
+| `fluxer-gateway` | Gleam/Erlang shipment with a Rust NIF, wrapped in upstream's entrypoint |
 | `fluxer-web` | The web app, built the way the self-hosted app-proxy image builds it |
 | `fluxer-app-proxy` | The Rust server for `fluxer-web` |
 | `fluxer-static` | Avatars, badges, emoji and the desktop spellcheck dictionaries |
@@ -485,14 +483,11 @@ retries from main and replaces the branch.
 | `fluxer-admin`, `fluxer-push`, `fluxer-gifs`, `fluxer-messages`, `fluxer-snowflakes`, `fluxer-unfurl`, `fluxer-users` | Rust |
 
 Everything builds without network access, from fixed-output dependencies.
-The API and the gateway carry small patches, in their package directories: a
-listen address for both; the gateway's Erlang cookie in a file instead of on
-its command line, where `ps` showed it; and the gateway fetching its rollout
-configuration again until the API answers, where it gave up after one try.
-`fluxer-web` matches upstream's image except the WASM modules, which come out
-slightly different because nixpkgs compiles them with Rust 1.99 where upstream
-uses 1.98.1. The Rust services use upstream's release profile with full LTO,
-so they take a while to build.
+The API and the gateway carry small patches, in their package directories:
+listen addresses for the API worker metrics server and the gateway's
+distribution and status ports, and the gateway's Erlang cookie in a file
+instead of on its command line, where `ps` showed it. The Rust services use
+upstream's release profile with full LTO, so they take a while to build.
 
 ### Tests
 
@@ -542,8 +537,6 @@ Known issues:
 - The lists of secrets per service are read off upstream's source by hand. A
   release that makes a service read a new secret needs the list updated, or
   that service will not get it.
-- The release's `ping` and `rpc` commands, which `fluxer-gateway-ctl` runs,
-  pass the cookie on the command line of `erl_call` while they run.
 - The multi-host test runs only the worker and a gateway away from the
   backing services. The API, the media proxy, push, the admin panel and the
   internal services take the same settings on another host, but no test runs
@@ -552,8 +545,7 @@ Known issues:
   edge keeps serving when one stops. It does not check that a session on one
   node reaches users on the other.
 - Ordering push and the gateway after the API only works on one host.
-  Elsewhere push fetches its configuration again every 30 seconds, and the
-  patched gateway every 15 seconds, until the API answers.
+  Elsewhere both retry fetching their configuration until the API answers.
 - With a database elsewhere, the API logs that it cannot enable
   `pg_stat_statements` unless the server preloads the library and grants the
   role `pg_read_all_settings`.
