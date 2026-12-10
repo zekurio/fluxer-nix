@@ -1,11 +1,11 @@
 {
-  "version": "2026.1209.24640",
-  "rev": "b366c983002045f62919b56a6c149077dcc7e35e",
+  "version": "2026.1210.151514",
+  "rev": "d3a14203b4ee2873ebea6175689f18a330c610c7",
   "hashes": {
-    "src": "sha256-g+iKQROSLlH/2YQ/e3BfxWIQ7c/WuyQ886jM7vBUMiY=",
-    "cargoDeps": "sha256-E7oY20e9HG5BHsgqnLbFEtNryPWBCBw5VFz5I6YWL+w=",
-    "apiPnpmDeps": "sha256-z6h/lJewQF67em3wrew03VGo+YnQ01Ipr2b0iwUlXWI=",
-    "webPnpmDeps": "sha256-RI3QuvD45cLGTR9Q+MXb3tFA2o8nMqztIY2N04EFV/0=",
+    "src": "sha256-wYFDczchHarKmnUWXadx4JdQ9wOzMpcLtmtYdSzG4Zc=",
+    "cargoDeps": "sha256-rg9ZvKDT1uuCGMTBHdXd1V8qDJrP5oCyx4ejFpnEV4k=",
+    "apiPnpmDeps": "sha256-YfVZA9Hn2UtheWYr7YkjBv0kaZ0V4aO8KaBjOy2Yozk=",
+    "webPnpmDeps": "sha256-a/a0YhEEu3NBuMCC9VcwOGwqMtUznv08KWpusk9CS44=",
     "gatewayGleamDeps": "sha256-EXyrMZE47F6UTD4sd32t+9ZMfyCyKVP7sdsd9mpkzlw=",
     "gatewayNifCargoDeps": "sha256-dqkcvWnONryUodEOp+g92jN4joelJozEJISvA0wANtg=",
     "spellcheckDictionaries": "sha256-ku/uAAK9Ofsj5w7wMVvcSxJBQ384EWEuZnXyzVKYTr4="
