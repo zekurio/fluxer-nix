@@ -6,7 +6,7 @@
     "cargoDeps": "sha256-E7oY20e9HG5BHsgqnLbFEtNryPWBCBw5VFz5I6YWL+w=",
     "apiPnpmDeps": "sha256-z6h/lJewQF67em3wrew03VGo+YnQ01Ipr2b0iwUlXWI=",
     "webPnpmDeps": "sha256-RI3QuvD45cLGTR9Q+MXb3tFA2o8nMqztIY2N04EFV/0=",
-    "gatewayGleamDeps": "sha256-ZadoWbUlZnjrCa3kpwGC+1ywxchud538beJyHFmduK8=",
+    "gatewayGleamDeps": "sha256-EXyrMZE47F6UTD4sd32t+9ZMfyCyKVP7sdsd9mpkzlw=",
     "gatewayNifCargoDeps": "sha256-dqkcvWnONryUodEOp+g92jN4joelJozEJISvA0wANtg=",
     "spellcheckDictionaries": "sha256-ku/uAAK9Ofsj5w7wMVvcSxJBQ384EWEuZnXyzVKYTr4="
   }

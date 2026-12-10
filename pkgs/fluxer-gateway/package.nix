@@ -31,6 +31,20 @@ let
     '';
     installPhase = ''
       cp -r build/packages $out
+      # Gleam writes packages.toml from a HashMap, so key order varies per run.
+      # Sort entries within each TOML section so the FOD hash is deterministic.
+      awk '
+        function flush() {
+          if (buf != "") {
+            printf "%s", buf | "LC_ALL=C sort"
+            close("LC_ALL=C sort")
+            buf = ""
+          }
+        }
+        /^\[/ || /^[[:space:]]*$/ { flush(); print; next }
+        { buf = buf $0 "\n" }
+        END { flush() }
+      ' build/packages/packages.toml >"$out/packages.toml"
     '';
     dontFixup = true;
     impureEnvVars = lib.fetchers.proxyImpureEnvVars;
