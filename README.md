@@ -10,14 +10,14 @@ instance. See [Status](#status).
 ## Binary cache
 
 CI builds every package for `x86_64-linux` and `aarch64-linux` and pushes them
-to [Cachix](https://zekurio.cachix.org), so you can download them instead of
+to [Attic](https://cache.zekurio.me/zekurio), so you can download them instead of
 building them. The Rust services in particular take a long time to build.
 
 ```nix
 {
   nix.settings = {
-    extra-substituters = [ "https://zekurio.cachix.org" ];
-    extra-trusted-public-keys = [ "zekurio.cachix.org-1:mv0mACvSLZtBkXXh5YDPPXmFBJ/eO+VkSzep6LJZrAg=" ];
+    extra-substituters = [ "https://cache.zekurio.me/zekurio" ];
+    extra-trusted-public-keys = [ "zekurio:G+JTWo2guoIkJkulhc/yIuW5iP2HSihgqxYWofoTISg=" ];
   };
 }
 ```
