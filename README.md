@@ -1,5 +1,3 @@
-<img src="docs/icon.svg" align="right" width="108" alt="">
-
 # fluxer-nix
 
 Run [Fluxer](https://fluxer.app) on Linux. This community flake packages
