@@ -17,6 +17,7 @@ let
     ;
 
   cfg = config.services.fluxer;
+  ready = import ./ready.nix { inherit lib pkgs; };
   local = name: cfg.${name}.enable;
   url = name: "http://${cfg.localAddress}:${toString cfg.${name}.port}";
 
@@ -52,6 +53,7 @@ let
     "POSTGRES_URL"
     "PROFILE_PSEUDONYM_SECRET"
     "S3_SECRET_ACCESS_KEY"
+    "S3_FALLBACK_SECRET_ACCESS_KEY"
     "SEARCH_API_KEY"
     "SUDO_MODE_SECRET"
     "VAPID_PRIVATE_KEY"
@@ -95,6 +97,7 @@ let
         .${name};
       settings = port: rustEnv // svcSettings name port // settings;
       secrets = fluxer ([ "NATS_AUTH_TOKEN" ] ++ secrets) ++ lib.optionals database databaseSecrets;
+      serviceConfig.ExecStartPost = ready "fluxer-${name}" "${url name}/_health";
       after = [ "nats" ] ++ lib.optional database "postgres";
     };
 
@@ -127,12 +130,7 @@ let
         RuntimeDirectoryMode = "0700";
         # Started means serving: the API listens once its startup is done, so
         # the services ordered after it do not find it missing.
-        ExecStartPost = pkgs.writeShellScript "fluxer-api-ready" ''
-          until ${lib.getExe pkgs.curl} -fs --max-time 2 -o /dev/null \
-            http://${cfg.localAddress}:${toString cfg.api.port}/_health; do
-            sleep 1
-          done
-        '';
+        ExecStartPost = ready "fluxer-api" "${url "api"}/_health";
         TimeoutStartSec = 300;
       };
       after = [
@@ -162,16 +160,19 @@ let
           # For its metrics server, which only runs if given a port.
           FLUXER_API_HOST = cfg.listenAddress;
           # Runs the cron scheduler, so only one worker per instance.
-          FLUXER_API_WORKER_ENABLE_CRON_SCHEDULER = true;
+          FLUXER_API_WORKER_ENABLE_CRON_SCHEDULER = cfg.worker.enableCron;
           FLUXER_POSTGRES_MAX_CONNECTIONS = 25;
           NODE_OPTIONS = "--max-old-space-size-percentage=55";
         };
       secrets = apiSecrets;
       unclaimedSecrets = true;
+      # The API creates search indexes and migrates the database first.
       after = [
+        "api"
         "postgres"
         "valkey"
         "nats"
+        "search"
         "s3"
         "snowflakes"
         "messages"
@@ -213,7 +214,6 @@ let
       # It fetches its configuration from the API once it starts.
       after = [
         "nats"
-        "valkey"
         "api"
       ];
     };
@@ -227,7 +227,7 @@ let
         FLUXER_MEDIA_PROXY_HOST = cfg.listenAddress;
         FLUXER_MEDIA_PROXY_PORT = port;
         FLUXER_MEDIA_PROXY_MODE = "upload";
-        FLUXER_MEDIA_PROXY_STORAGE_BACKEND = "s3";
+        FLUXER_MEDIA_PROXY_STORAGE_BACKEND = if cfg.storage.backend == "filesystem" then "local" else "s3";
         FLUXER_S3_READ_SIGNED = true;
         FLUXER_MEDIA_PROXY_UPLOAD_RELAY_SPOOL_MAX_TOTAL_BYTES = 2147483648;
         TOKIO_WORKER_THREADS = 4;
@@ -240,9 +240,9 @@ let
         "MEDIA_PROXY_UPLOAD_RELAY_SECRET_BASE64"
         "S3_SECRET_ACCESS_KEY"
         "S3_SESSION_TOKEN"
+        "S3_FALLBACK_SECRET_ACCESS_KEY"
       ];
       after = [
-        "nats"
         "s3"
       ];
     };
@@ -396,6 +396,18 @@ let
       };
     };
 
+  enabled = lib.filter local (lib.attrNames components);
+  listeners = lib.filter (n: components.${n}.port != null) enabled;
+  # Respect existing low-level overrides of the gateway status port.
+  listenerPorts = lib.filter (port: port != "0") (
+    map (name: toString cfg.${name}.port) listeners
+    ++ lib.optionals cfg.gateway.enable [
+      (toString cfg.gateway.distributionPort)
+      (toString (
+        cfg.gateway.settings.FLUXER_GATEWAY_STATUS_PORT or cfg.settings.FLUXER_GATEWAY_STATUS_PORT
+      ))
+    ]
+  );
   claimedSecrets = lib.unique (lib.concatMap (c: c.secrets) (lib.attrValues components));
   # Only given ones: a generated secret no service claims is for a backing
   # service, such as the Valkey password.
@@ -410,7 +422,12 @@ let
     let
       ccfg = cfg.${name};
       env = cfg.serviceEnv {
-        settings = c.settings (ccfg.port or null) // ccfg.settings;
+        settings =
+          lib.optionalAttrs (ccfg.package ? version && !(cfg.settings ? BUILD_VERSION)) {
+            BUILD_VERSION = ccfg.package.version;
+          }
+          // c.settings (ccfg.port or null)
+          // ccfg.settings;
         secrets = lib.optionalAttrs (c.voice or false) voiceSecret // ccfg.secrets;
         secretNames = c.secrets ++ lib.optionals (c.unclaimedSecrets or false) unclaimedSecrets;
       };
@@ -425,6 +442,7 @@ let
         partOf = [ "fluxer.target" ];
         after = [ "network-online.target" ] ++ deps;
         wants = [ "network-online.target" ] ++ deps;
+        requires = lib.optional cfg.generateSecrets "fluxer-secrets.service";
         inherit (env) environment;
         serviceConfig = {
           ExecStart = lib.getExe' ccfg.package c.exe;
@@ -449,7 +467,7 @@ let
           ProtectKernelTunables = true;
           RestrictNamespaces = true;
           RestrictRealtime = true;
-          RestrictSUIDSGID = true;
+          RestrictSUIDSGID = lib.mkDefault true;
           LockPersonality = true;
           RestrictAddressFamilies = [
             "AF_UNIX"
@@ -467,10 +485,23 @@ in
 {
   options.services.fluxer = lib.mapAttrs componentOptions components // {
     gateway = componentOptions "gateway" components.gateway // {
+      statusPort = mkOption {
+        type = types.port;
+        default = 8082;
+        description = "Gateway status HTTP port. Set to 0 to disable the listener.";
+      };
       distributionPort = mkOption {
         type = types.port;
         default = 9100;
         description = "Erlang distribution port of the gateway.";
+      };
+    };
+
+    worker = componentOptions "worker" components.worker // {
+      enableCron = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Run scheduled jobs on this worker. Enable on exactly one worker per instance.";
       };
     };
 
@@ -511,14 +542,22 @@ in
     {
       services.fluxer.settings = lib.mapAttrs (_: lib.mkDefault) (
         {
+          FLUXER_GATEWAY_STATUS_PORT = cfg.gateway.statusPort;
           FLUXER_INTERNAL_API_ENDPOINT = cfg.endpoints.api;
           FLUXER_INTERNAL_MEDIA_PROXY_ENDPOINT = cfg.endpoints.mediaProxy;
         }
+        //
+          lib.optionalAttrs
+            (cfg.api.enable && (cfg.secretFiles ? FLUXER_SETUP_TOKEN || cfg.api.secrets ? FLUXER_SETUP_TOKEN))
+            {
+              FLUXER_SETUP_COMMAND = "sudo cat /run/credentials/fluxer-api.service/FLUXER_SETUP_TOKEN";
+            }
         // lib.optionalAttrs (cfg.publicOrigin != null) {
           FLUXER_ADMIN_ENDPOINT = "${cfg.publicOrigin}${cfg.admin.basePath}";
         }
       );
 
+      environment.systemPackages = lib.optional cfg.api.enable fluxerPackages.fluxer-operator;
       systemd.services = lib.mapAttrs' mkUnit components;
     }
 
@@ -536,6 +575,19 @@ in
 
       # Peer authentication maps the services' user to the role of that name.
       assertions = [
+        {
+          assertion = lib.all (
+            name:
+            lib.all (key: builtins.match "[a-zA-Z_][a-zA-Z0-9_]*" key != null) (
+              lib.attrNames cfg.${name}.settings ++ lib.attrNames cfg.${name}.secrets
+            )
+          ) enabled;
+          message = "Fluxer service settings and secrets must use environment variable names.";
+        }
+        {
+          assertion = lib.allUnique listenerPorts;
+          message = "services.fluxer has conflicting service ports. Check the gateway status and distribution ports too.";
+        }
         {
           assertion =
             cfg.postgres.createLocally

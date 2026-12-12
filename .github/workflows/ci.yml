@@ -62,7 +62,8 @@ jobs:
             extra-substituters = https://cache.zekurio.me/zekurio
             extra-trusted-public-keys = zekurio:G+JTWo2guoIkJkulhc/yIuW5iP2HSihgqxYWofoTISg=
 
-      - name: Publish trusted builds to Attic
+      - name: Configure Attic for trusted builds
+        id: attic
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: ryanccn/attic-action@dc99f5eb1d5c0495aa26f7b56337b30011fa153e # v0.5.2
         with:
@@ -70,8 +71,10 @@ jobs:
           cache: zekurio
           token: ${{ secrets.ATTIC_TOKEN }}
           skip-use: "true"
+          inputs-from: .
 
-      - name: Build
+      - name: Build packages and checks
+        shell: bash
         env:
           SYSTEM: ${{ matrix.system }}
           VM_TESTS: ${{ matrix.vm-tests }}
@@ -80,4 +83,13 @@ jobs:
             checks: builtins.concatStringsSep \"\\n\" (map (name: \".#checks.$SYSTEM.\${name}\")
               (builtins.filter (name: $VM_TESTS || !(checks.\${name} ? driverInteractive))
                 (builtins.attrNames checks)))" \
-            | xargs nix build -L --no-link --keep-going
+            | xargs -r nix build -L --no-link --keep-going --print-out-paths \
+            | tee "$RUNNER_TEMP/fluxer-paths"
+          test -s "$RUNNER_TEMP/fluxer-paths"
+
+      # The action also pushes new store paths (including build dependencies)
+      # at job exit, but treats a failed upload as a warning. Require these
+      # output closures to succeed before the update workflow advances main.
+      - name: Publish checked outputs
+        if: steps.attic.outcome == 'success'
+        run: attic push --stdin zekurio < "$RUNNER_TEMP/fluxer-paths"

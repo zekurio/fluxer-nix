@@ -8,6 +8,7 @@
 let
   inherit (pkgs) lib;
   domain = "chat.example.test";
+  client = import ./client.nix;
   keys = import (pkgs.path + "/nixos/tests/wireguard/snakeoil-keys.nix");
   tunnel = {
     server = {
@@ -22,11 +23,24 @@ let
   ip = name: tunnel.${name}.address;
 
   shared =
+    role:
     { nodes, config, ... }:
+    let
+      example = import ../examples/two-hosts.nix {
+        inherit domain;
+        primaryKey = lib.trim keys.peer0.publicKey;
+        secondaryKey = lib.trim keys.peer1.publicKey;
+        primaryEndpoint = "${nodes.server.networking.primaryIPAddress}:51820";
+        privateKeyFile = "/etc/fluxer/wireguard-key";
+        cookieFile = "/etc/fluxer/FLUXER_ERLANG_COOKIE";
+        secretDir = "/var/lib/fluxer-secrets";
+      };
+    in
     {
-      imports = [ module ];
-      # A cluster needs the cookie given, not generated. Test secrets may sit
-      # in the store.
+      imports = [
+        module
+        example.${role}
+      ];
       environment.etc = {
         "fluxer/FLUXER_ERLANG_COOKIE" = {
           text = "cookie-shared-by-both-gateways";
@@ -35,28 +49,6 @@ let
         "fluxer/wireguard-key" = {
           text = tunnel.${config.networking.hostName}.key.privateKey;
           mode = "0400";
-        };
-      };
-      services.fluxer = {
-        inherit domain;
-        secrets.FLUXER_ERLANG_COOKIE = "/etc/fluxer/FLUXER_ERLANG_COOKIE";
-        tunnel.wireguard = {
-          enable = true;
-          hosts = lib.mapAttrs (name: host: {
-            inherit (host) address;
-            publicKey = lib.trim host.key.publicKey;
-            endpoint = if name == "server" then "${nodes.server.networking.primaryIPAddress}:51820" else null;
-          }) tunnel;
-          privateKeyFile = "/etc/fluxer/wireguard-key";
-        };
-        listenAddress = config.services.fluxer.tunnel.address;
-        gateway.cluster = {
-          enable = true;
-          peers = map ip [
-            "server"
-            "node2"
-          ];
-          openFirewall = true;
         };
       };
       environment.systemPackages = [ pkgs.curl ];
@@ -68,74 +60,35 @@ pkgs.testers.runNixOSTest {
   nodes.server =
     { ... }:
     {
-      imports = [ shared ];
+      imports = [ (shared "primary") ];
       virtualisation = {
         memorySize = 4096;
         cores = 2;
         diskSize = 8192;
       };
 
-      services.fluxer = {
-        enable = true;
-        # They listen on the tunnel.
-        backingServices.clients = [ (ip "node2") ];
-        # The worker runs on node2. Left out to keep the test small.
-        worker.enable = false;
-        livekit.enable = false;
-        push.enable = false;
-        admin.enable = false;
-        appProxy.enable = false;
-        mediaProxy.enable = false;
-        endpoints.gateway = map (n: "http://${ip n}:8081") [
-          "server"
-          "node2"
-        ];
-      };
-      # node2's gateway asks the API for its configuration.
-      networking.firewall.interfaces.wg-fluxer.allowedTCPPorts = [ 8080 ];
-
+      environment.systemPackages = [ pkgs.nodejs_26 ];
+      environment.etc."fluxer-client.mjs".source = ./client.mjs;
       services.caddy.globalConfig = lib.mkAfter "local_certs";
       networking.hosts."127.0.0.1" = [ domain ];
     };
 
   nodes.node2 =
-    { nodes, ... }:
-    let
-      server = ip "server";
-      # The server's generated secrets, copied over by the test script.
-      copied = lib.filter (n: n != "FLUXER_KV_PASSWORD") (
-        lib.attrNames (removeAttrs nodes.server.services.fluxer.generate [ "FLUXER_ERLANG_COOKIE" ])
-      );
-    in
+    { ... }:
     {
-      imports = [ shared ];
+      imports = [ (shared "secondary") ];
       virtualisation = {
         memorySize = 2560;
         cores = 2;
       };
 
-      services.fluxer = {
-        gateway.enable = true;
-        worker.enable = true;
-        secrets = lib.genAttrs copied (name: "/var/lib/fluxer-secrets/${name}");
-        postgres.host = server;
-        valkey = {
-          url = "redis://${server}:6379/0";
-          passwordFile = "/var/lib/fluxer-secrets/FLUXER_KV_PASSWORD";
-        };
-        nats.url = "nats://${server}:4222";
-        search.url = "http://${server}:7700";
-        s3.endpoint = "http://${server}:8333";
-        endpoints.api = "http://${server}:8080";
-      };
-
       # Started by the test once the secrets are here.
-      systemd.services = lib.genAttrs [ "fluxer-gateway" "fluxer-worker" "fluxer-kv-url" ] (_: {
-        wantedBy = lib.mkForce [ ];
-      });
+      systemd.services =
+        lib.genAttrs [ "fluxer-gateway" "fluxer-worker" "fluxer-kv-url" "fluxer-media-proxy" "fluxer-push" ]
+          (_: {
+            wantedBy = lib.mkForce [ ];
+          });
 
-      # For the edge on the server.
-      networking.firewall.interfaces.wg-fluxer.allowedTCPPorts = [ 8081 ];
     };
 
   testScript =
@@ -175,13 +128,22 @@ pkgs.testers.runNixOSTest {
 
       with subtest("node2 gets the server's secrets"):
           node2.succeed("install -d -m 700 /var/lib/fluxer-secrets")
-          for name in server.succeed("ls /var/lib/fluxer-secrets").split():
+          for name in ${
+            builtins.toJSON (
+              lib.attrNames (
+                lib.filterAttrs (
+                  _: path: lib.hasPrefix "/var/lib/fluxer-secrets/" path
+                ) nodes.node2.services.fluxer.secrets
+              )
+              ++ [ "FLUXER_KV_PASSWORD" ]
+            )
+          }:
               value = server.succeed(f"base64 -w0 /var/lib/fluxer-secrets/{name}").strip()
               node2.succeed(f"(umask 077; echo {value} | base64 -d >/var/lib/fluxer-secrets/{name})")
-          node2.succeed("systemctl start fluxer-kv-url.service fluxer-gateway.service fluxer-worker.service")
+          node2.succeed("systemctl start fluxer-kv-url.service fluxer-gateway.service fluxer-worker.service fluxer-media-proxy.service fluxer-push.service")
 
       with subtest("the worker on node2 uses the server's backing services"):
-          node2.wait_until_succeeds("journalctl -u fluxer-worker | grep -q 'Cron scheduler started'", timeout=300)
+          node2.wait_until_succeeds("journalctl -u fluxer-worker | grep 'Cron scheduler started'", timeout=300)
           node2.succeed("test \"$(systemctl show -P NRestarts fluxer-worker)\" = 0")
 
       with subtest("both gateways run"):
@@ -196,19 +158,30 @@ pkgs.testers.runNixOSTest {
                   timeout=120,
               )
 
+              # A connected Erlang peer spends ten seconds in Joining before
+              # it can own a guild. Wait for Fluxer membership on both sides.
+              machine.wait_until_succeeds(
+                  f"journalctl -u fluxer-gateway | grep -F 'peer fluxer_gateway@{ips[other]} is now up'",
+                  timeout=90,
+              )
+              machine.wait_until_succeeds("fluxer-gateway-ctl rpc fluxer_gateway@app@health peek_readiness | grep 200")
+
       with subtest("distribution listens on the cluster address only"):
           for machine, ip in ips.items():
               machine.succeed(f"ss -Htln 'sport = :9100' | grep -q '{ip}:9100'")
               machine.fail("ss -Htln 'sport = :9100' | grep -Eq '(0\\.0\\.0\\.0|\\[::\\]|\\*):9100'")
               machine.fail("ss -Htln 'sport = :4369' | grep -q .")
 
-      with subtest("the edge serves the gateway from either host"):
+      with subtest("both gateways deliver a message and the remote proxy handles the upload"):
           server.wait_for_unit("caddy.service")
-          edge = "curl -fsSk --resolve ${domain}:443:127.0.0.1 https://${domain}/gateway/_health"
-          server.wait_until_succeeds(edge, timeout=300)
+          node2.wait_for_unit("fluxer-push.service")
+          node2.wait_for_unit("fluxer-media-proxy.service")
+          server.wait_until_succeeds(f"curl -fsS http://{ips[node2]}:8083/_health")
+          server.succeed("${client "cluster"}")
+
+      with subtest("the edge reaches the remaining gateway after a failure"):
           server.systemctl("stop fluxer-gateway.service")
-          for _ in range(10):
-              server.succeed(edge)
+          server.succeed("${client "failover"}")
           server.systemctl("start fluxer-gateway.service")
           node2.wait_until_succeeds(
               f"fluxer-gateway-ctl rpc erlang nodes | grep -F 'fluxer_gateway@{server_ip}'",

@@ -81,7 +81,7 @@ jobs:
     if: needs.update.outputs.changed == 'true'
     uses: ./.github/workflows/ci.yml
     with:
-      ref: update/${{ inputs.target }}
+      ref: ${{ needs.update.outputs.sha }}
     secrets: inherit
 
   # A failed check leaves the branch in place to inspect; the next run replaces

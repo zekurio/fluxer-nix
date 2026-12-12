@@ -4,13 +4,22 @@ let
   fluxerRelease = pkgs.callPackage ./fluxer/release.nix { };
   callFluxer = path: args: pkgs.callPackage path ({ inherit fluxerRelease; } // args);
   rustService = callFluxer ./fluxer/rust-service.nix { };
+  api = callFluxer ./fluxer-api/package.nix { };
 in
 {
   fluxer-desktop = pkgs.callPackage ./fluxer-desktop/package.nix { };
 
   fluxer-web = callFluxer ./fluxer-web/package.nix { };
   fluxer-static = callFluxer ./fluxer-static/package.nix { };
-  fluxer-api = callFluxer ./fluxer-api/package.nix { };
+  fluxer-api = api;
+  fluxer-operator = pkgs.writeShellApplication {
+    name = "fluxer-operator";
+    meta.description = "Fluxer operator socket JSON relay";
+    text = ''
+      export BUILD_VERSION=${api.version}
+      exec ${pkgs.lib.getExe pkgs.nodejs_26} ${api}/lib/fluxer/fluxer_api/bin/operator-relay.mjs "$@"
+    '';
+  };
   fluxer-gateway = callFluxer ./fluxer-gateway/package.nix { };
 
   fluxer-admin = rustService {

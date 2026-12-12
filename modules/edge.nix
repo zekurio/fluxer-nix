@@ -40,6 +40,11 @@ in
         defaultText = literalExpression "fluxer-nix.packages.\${system}.fluxer-static";
         description = "The static assets to serve.";
       };
+      trustedProxies = mkOption {
+        type = types.listOf types.str;
+        default = [ "private_ranges" ];
+        description = "Proxy ranges trusted by Caddy for client IPs. Use an empty list for a directly connected edge. Applies to all Caddy sites.";
+      };
       openFirewall = mkOption {
         type = types.bool;
         default = false;
@@ -85,6 +90,10 @@ in
         assertion = cfg.domain != null;
         message = "services.fluxer.edge needs services.fluxer.domain.";
       }
+      {
+        assertion = builtins.match "/[a-zA-Z0-9_~-]+(/[a-zA-Z0-9_~-]+)*" base != null;
+        message = "services.fluxer.admin.basePath must start with / and have no trailing slash.";
+      }
     ];
 
     # The edge sets X-Forwarded-For, so the services trust it.
@@ -92,9 +101,9 @@ in
 
     services.caddy = {
       enable = true;
-      globalConfig = ''
+      globalConfig = lib.optionalString (edge.trustedProxies != [ ]) ''
         servers {
-          trusted_proxies static private_ranges
+          trusted_proxies static ${lib.concatStringsSep " " edge.trustedProxies}
           trusted_proxies_strict
         }
       '';
@@ -103,84 +112,111 @@ in
           reverse_proxy {args[:]} {
             # Tries another upstream, or the same one again, if it cannot connect.
             lb_try_duration 5s
+            stream_close_delay 5m
             header_up X-Forwarded-For {client_ip}
             header_up X-Real-IP {client_ip}
             header_up -Forwarded
           }
         }
       '';
-      virtualHosts.${cfg.domain}.extraConfig = ''
-        encode zstd gzip
+      virtualHosts = mkIf (cfg.domain != null) {
+        ${cfg.domain}.extraConfig = ''
+          encode zstd gzip
 
-        handle /_health {
-          respond "OK" 200
-        }
+          # Match before handle_path strips the public prefix. Caddy otherwise
+          # sorts literal paths ahead of named matchers.
+          route {
+            @internal {
+              path_regexp (?i)^/+(api(/+(\.|v[0-9]+))*/+(_|internal(/|$)|test(/|$))|media/+_|gateway/+_)
+              not path_regexp (?i)^/+api(/+(\.|v[0-9]+))*/+_health$
+            }
+            respond @internal 404
 
-        handle_path /api/* {
-          ${proxy cfg.endpoints.api}
-        }
+            @hidden {
+              path */.*
+              not path /.well-known/* /api/* /media/*
+            }
+            respond @hidden 404
 
-        handle /gateway {
-          rewrite * /
-          ${proxy cfg.endpoints.gateway}
-        }
+            @licenses path /LICENSE /THIRD_PARTY_LICENSES.md
+            handle @licenses {
+              root * ${edge.staticPackage}
+              header Content-Type "text/plain; charset=utf-8"
+              file_server
+            }
 
-        handle_path /gateway/* {
-          ${proxy cfg.endpoints.gateway}
-        }
+            handle /_health {
+              header Cache-Control no-store
+              respond "OK" 200
+            }
 
-        handle_path /media/* {
-          ${proxy cfg.endpoints.mediaProxy}
-        }
+            handle_path /api/* {
+              ${proxy cfg.endpoints.api}
+            }
 
-        ${lib.optionalString (cfg.endpoints.livekit != null) ''
-          handle_path /livekit/* {
-            ${proxy cfg.endpoints.livekit}
+            handle /gateway {
+              rewrite * /
+              ${proxy cfg.endpoints.gateway}
+            }
+
+            handle_path /gateway/* {
+              ${proxy cfg.endpoints.gateway}
+            }
+
+            handle_path /media/* {
+              ${proxy cfg.endpoints.mediaProxy}
+            }
+
+            ${lib.optionalString (cfg.endpoints.livekit != null) ''
+              handle_path /livekit/* {
+                ${proxy cfg.endpoints.livekit}
+              }
+            ''}
+
+            handle ${base} {
+              rewrite * /
+              ${proxy cfg.endpoints.admin}
+            }
+
+            handle_path ${base}/* {
+              ${proxy cfg.endpoints.admin}
+            }
+
+            # Upstream's static Caddyfile.
+            @staticAssets path /web/* /emoji/* /libs/* /avatars/* /badges/* /desktop/*
+            handle @staticAssets {
+              root * ${edge.staticPackage}
+              header {
+                X-Content-Type-Options nosniff
+                Referrer-Policy strict-origin-when-cross-origin
+                X-Frame-Options DENY
+                Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+                Access-Control-Allow-Origin *
+                Cache-Control "public, max-age=3600, must-revalidate"
+                -Server
+              }
+              @hashedBadges path_regexp ^/badges/[0-9a-f]{16}\.(webp|png)$
+              header @hashedBadges {
+                defer
+                Cache-Control "public, max-age=31536000, immutable"
+              }
+              file_server
+            }
+
+            handle /.well-known/fluxer {
+              ${proxy cfg.endpoints.api}
+            }
+
+            handle /.well-known/webfinger {
+              ${proxy cfg.endpoints.api}
+            }
+
+            handle {
+              ${proxy cfg.endpoints.appProxy}
+            }
           }
-        ''}
-
-        handle ${base} {
-          rewrite * /
-          ${proxy cfg.endpoints.admin}
-        }
-
-        handle_path ${base}/* {
-          ${proxy cfg.endpoints.admin}
-        }
-
-        # Upstream's static Caddyfile.
-        @staticAssets path /web/* /emoji/* /libs/* /avatars/* /badges/* /desktop/*
-        handle @staticAssets {
-          root * ${edge.staticPackage}
-          header {
-            X-Content-Type-Options nosniff
-            Referrer-Policy strict-origin-when-cross-origin
-            X-Frame-Options DENY
-            Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
-            Access-Control-Allow-Origin *
-            Cache-Control "public, max-age=3600, must-revalidate"
-            -Server
-          }
-          @hashedBadges path_regexp ^/badges/[0-9a-f]{16}\.(webp|png)$
-          header @hashedBadges {
-            defer
-            Cache-Control "public, max-age=31536000, immutable"
-          }
-          file_server
-        }
-
-        handle /.well-known/fluxer {
-          ${proxy cfg.endpoints.api}
-        }
-
-        handle /.well-known/webfinger {
-          ${proxy cfg.endpoints.api}
-        }
-
-        handle {
-          ${proxy cfg.endpoints.appProxy}
-        }
-      '';
+        '';
+      };
     };
 
     networking.firewall = mkIf edge.openFirewall {

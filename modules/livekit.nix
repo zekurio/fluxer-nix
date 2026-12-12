@@ -95,6 +95,13 @@ in
       description = "The voice region the API seeds on every start.";
     };
 
+    bindAddresses = mkOption {
+      type = types.listOf types.str;
+      default = if fluxer.api.enable && fluxer.edge.enable then [ "127.0.0.1" ] else [ ];
+      defaultText = lib.literalMD "Loopback with a local API and edge, all addresses otherwise";
+      description = "Signalling listener addresses. Include loopback for the default local edge and API endpoints.";
+    };
+
     port = mkOption {
       type = types.port;
       default = 7880;
@@ -188,6 +195,10 @@ in
           message = "services.fluxer.livekit.internalUrl is required when the LiveKit server runs on another host.";
         }
         {
+          assertion = cfg.enable -> cfg.port != cfg.tcpPort;
+          message = "services.fluxer.livekit.port and tcpPort must differ.";
+        }
+        {
           assertion = cfg.enable -> cfg.webhookUrl != null;
           message = "services.fluxer.livekit needs services.fluxer.domain or an explicit webhookUrl.";
         }
@@ -235,6 +246,10 @@ in
             api_key = cfg.apiKey;
             urls = [ cfg.webhookUrl ];
           };
+        }
+        // lib.optionalAttrs (cfg.bindAddresses != [ ]) {
+          # An explicit empty list starts LiveKit without any HTTP listener.
+          bind_addresses = cfg.bindAddresses;
         };
       };
 
@@ -252,7 +267,7 @@ in
           Type = "oneshot";
           RemainAfterExit = true;
           Slice = "system-fluxer.slice";
-          LoadCredential = [ "secret:${cfg.apiSecretFile}" ];
+          LoadCredential = lib.optional (cfg.apiSecretFile != null) "secret:${cfg.apiSecretFile}";
           RuntimeDirectory = "fluxer-livekit";
           RuntimeDirectoryMode = "0700";
           UMask = "0077";
