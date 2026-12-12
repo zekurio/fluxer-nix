@@ -1,14 +1,24 @@
 # A whole instance on one host, with generated secrets, checked through its
 # health endpoints and the edge.
-{ pkgs, module }:
+{
+  pkgs,
+  module,
+  filesystem ? false,
+}:
+let
+  client = import ./client.nix;
+in
 
 pkgs.testers.runNixOSTest {
-  name = "fluxer-instance";
+  name = if filesystem then "fluxer-filesystem" else "fluxer-instance";
 
   nodes.server =
     { lib, ... }:
     {
-      imports = [ module ];
+      imports = [
+        module
+        ../examples/one-host.nix
+      ];
 
       virtualisation = {
         memorySize = 6144;
@@ -17,8 +27,9 @@ pkgs.testers.runNixOSTest {
       };
 
       services.fluxer = {
-        enable = true;
-        domain = "chat.example.test";
+        domain = lib.mkForce "chat.example.test";
+        storage.backend = if filesystem then "filesystem" else "s3";
+        kvMode = if filesystem then "postgres" else "standalone";
         # The test network has no STUN server.
         livekit.useExternalIP = false;
       };
@@ -27,7 +38,11 @@ pkgs.testers.runNixOSTest {
       services.caddy.globalConfig = lib.mkAfter "local_certs";
       networking.hosts."127.0.0.1" = [ "chat.example.test" ];
 
-      environment.systemPackages = [ pkgs.curl ];
+      environment.etc."fluxer-client.mjs".source = ./client.mjs;
+      environment.systemPackages = [
+        pkgs.curl
+        pkgs.nodejs_26
+      ];
     };
 
   testScript =
@@ -37,13 +52,21 @@ pkgs.testers.runNixOSTest {
     in
     ''
       import json
+      import re
 
       server.wait_for_unit("fluxer-secrets.service")
       server.succeed("test \"$(stat -c %a /var/lib/fluxer-secrets)\" = 700")
 
       with subtest("backing services"):
-          for unit in ["postgresql.service", "redis-fluxer.service", "nats.service",
-                       "meilisearch.service", "fluxer-seaweedfs-init.service", "livekit.service"]:
+          storage_units = ${
+            if filesystem then
+              ''["fluxer-objects"]''
+            else
+              ''["redis-fluxer", "fluxer-seaweedfs", "fluxer-seaweedfs-init"]''
+          }
+          for unit in ["postgresql.service", "nats.service", "meilisearch.service", "livekit.service"] + [
+              name + ".service" for name in storage_units
+          ]:
               server.wait_for_unit(unit)
 
       def health(port, path="/_health"):
@@ -62,7 +85,7 @@ pkgs.testers.runNixOSTest {
 
       with subtest("gateway"):
           server.wait_for_unit("fluxer-gateway.service")
-          health(8081)
+          health(8081, "/_health/ready")
 
       with subtest("media proxy, push, admin, web app"):
           server.wait_for_unit("fluxer-media-proxy.service")
@@ -82,10 +105,26 @@ pkgs.testers.runNixOSTest {
           server.succeed(f"{edge}/ -o /tmp/index.html")
           server.succeed("grep -qi '<html' /tmp/index.html")
           discovery = json.loads(server.succeed(f"{edge}/.well-known/fluxer"))
-          print(json.dumps(discovery, indent=2)[:2000])
+          assert discovery["endpoints"]["gateway"] == "wss://chat.example.test/gateway"
+          assert discovery["features"]["voice_enabled"]
+          assert discovery["version"] == "${nodes.server.services.fluxer.api.package.version}"
+          server.succeed("cat /run/credentials/fluxer-api.service/FLUXER_SETUP_TOKEN | cmp - /var/lib/fluxer-secrets/FLUXER_SETUP_TOKEN")
+          assert "sudo cat /run/credentials/fluxer-api.service/FLUXER_SETUP_TOKEN" in json.dumps(discovery)
+          script = re.search(r"/assets/[0-9a-f]+[.]js", server.succeed("cat /tmp/index.html"))
+          assert script
+          server.succeed(f"{edge}{script.group()} -H 'Accept-Encoding: br' -D - -o /dev/null | grep -i 'content-encoding: br'")
+          server.succeed(f"{edge}/LICENSE | grep 'Fluxer artwork license'")
+          for path in ["/api/internal", "/api/v1/_ready", "/media/_health", "/gateway/_health", "/web/.hidden"]:
+              code = server.succeed("curl -ks -o /dev/null -w '%{http_code}' https://chat.example.test" + path)
+              assert code == "404", (path, code)
+
+      with subtest("sign up, sign in, chat, start voice signalling, subscribe and upload"):
+          server.succeed("${client "instance"}")
+          server.wait_until_succeeds("journalctl -u livekit | grep 'starting RTC session'")
+          server.succeed("sha256sum /var/lib/fluxer-secrets/* > /root/secret-hashes")
 
       with subtest("services listen on loopback only"):
-          for port in [8080, 8081, 8082, ${toString gateway.distributionPort}]:
+          for port in [7880, 8080, 8081, 8082, ${toString gateway.distributionPort}]:
               server.succeed(f"ss -Htln 'sport = :{port}' | grep -q '127.0.0.1:{port}'")
               server.fail(f"ss -Htln 'sport = :{port}' | grep -Eq '(0\\.0\\.0\\.0|\\[::\\]|\\*):{port}'")
           # No epmd: the release gives the node its distribution port.
@@ -112,12 +151,12 @@ pkgs.testers.runNixOSTest {
               ("fluxer-push", "internal rpc retrying"),
               ("fluxer-gateway", "failed to fetch from API"),
           ]:
-              server.fail(f"journalctl -b -u {unit} | grep -qi '{line}'")
+              server.fail(f"journalctl -b -u {unit} | grep -i '{line}'")
 
       # How a backup or a changed secret handles the instance: through
       # fluxer.target, which leaves the host's shared PostgreSQL alone.
-      members = ["fluxer-api", "fluxer-worker", "fluxer-gateway", "fluxer-users", "redis-fluxer",
-                 "nats", "meilisearch", "fluxer-seaweedfs", "livekit"]
+      members = ["fluxer-api", "fluxer-worker", "fluxer-gateway", "fluxer-users",
+                 "nats", "meilisearch", "livekit"] + storage_units
 
       def invocations():
           return {u: server.succeed(f"systemctl show -P InvocationID {u}.service").strip()
@@ -134,6 +173,9 @@ pkgs.testers.runNixOSTest {
           before = invocations()
           server.succeed("systemctl restart fluxer.target")
           instance_up()
+          server.succeed("sha256sum -c /root/secret-hashes")
+          health(8083)
+          server.succeed("${client "resume"}")
           after = invocations()
           assert all(before[u] != after[u] for u in members), (before, after)
           assert before["postgresql"] == after["postgresql"], (before, after)
@@ -145,5 +187,14 @@ pkgs.testers.runNixOSTest {
           server.succeed("systemctl is-active --quiet postgresql.service")
           server.succeed("systemctl start fluxer.target")
           instance_up()
+
+      with subtest("refuse to silently replace a lost generated secret"):
+          server.succeed("systemctl stop fluxer.target fluxer-secrets.service")
+          server.succeed("mv /var/lib/fluxer-secrets/FLUXER_SUDO_MODE_SECRET /root/saved")
+          server.fail("systemctl start fluxer-secrets.service")
+          server.fail("test -e /var/lib/fluxer-secrets/FLUXER_SUDO_MODE_SECRET")
+          server.succeed("mv /root/saved /var/lib/fluxer-secrets/FLUXER_SUDO_MODE_SECRET")
+          server.succeed("systemctl start fluxer-secrets.service")
+          server.succeed("sha256sum -c /root/secret-hashes")
     '';
 }

@@ -11,7 +11,13 @@
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
-release_file=${1:-$root/pkgs/fluxer/release.json}
+destination=${1:-$root/pkgs/fluxer/release.json}
+# Resolve every hash in a private flake snapshot. A failed fetch must not
+# leave a partially updated pin or evaluate the wrong file for a custom path.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R "$root/flake.nix" "$root/flake.lock" "$root/pkgs" "$work/"
+release_file=$work/pkgs/fluxer/release.json
 repo=fluxerapp/fluxer
 
 # GitHub allows few unauthenticated API requests per address, and CI runners
@@ -31,21 +37,31 @@ deps=(
   "spellcheckDictionaries fluxer-static.spellcheckDictionaries"
 )
 
-tag=$(
-  curl -fsSL "${auth[@]}" "https://api.github.com/repos/$repo/releases?per_page=100" \
-    | jq -r '[.[] | select((.tag_name | startswith("fluxer-release@")) and (.draft | not) and (.prerelease | not))]
-      | if length == 0 then error("no fluxer-release in the last 100 releases") else max_by(.published_at).tag_name end'
-)
+if [[ -n ${FLUXER_VERSION:-} ]]; then
+  tag=fluxer-release@$FLUXER_VERSION
+else
+  tag=$(
+    curl -fsSL "${auth[@]}" "https://api.github.com/repos/$repo/releases?per_page=100" \
+      | jq -r '[.[] | select((.tag_name | startswith("fluxer-release@")) and (.draft | not) and (.prerelease | not))]
+        | if length == 0 then error("no fluxer-release in the last 100 releases") else max_by(.published_at).tag_name end'
+  )
+fi
 version=${tag#fluxer-release@}
+[[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "Invalid Fluxer version: $version" >&2; exit 1; }
 rev=$(
   curl -fsSL "${auth[@]}" "https://api.github.com/repos/$repo/commits/fluxer-release%40$version" \
     | jq -r '.sha // error("could not resolve commit for '"$tag"'")'
 )
 
-old=$(cat "$release_file" 2>/dev/null || echo '{}')
+[[ $rev =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid commit for $tag" >&2; exit 1; }
+old=$(cat "$destination" 2>/dev/null || echo '{}')
 old_version=$(jq -r '.version // "none"' <<<"$old")
 old_rev=$(jq -r '.rev // ""' <<<"$old")
 
+if [[ $old_version == "$version" && $old_rev != "$rev" ]]; then
+  echo "Refusing to replace the pinned commit for $tag" >&2
+  exit 1
+fi
 if [ "$old_rev" = "$rev" ]; then
   hashes=$(jq '.hashes // {}' <<<"$old")
 else
@@ -68,7 +84,7 @@ for dep in "${deps[@]}"; do
   # An empty hash makes Nix fetch and print the real one.
   jq --arg k "$key" '.hashes[$k] = ""' "$release_file" >"$release_file.tmp"
   mv "$release_file.tmp" "$release_file"
-  out=$(nix build --no-link "$root#$attr" 2>&1 || true)
+  out=$(nix build --no-link "path:$work#$attr" 2>&1 || true)
   hash=$(sed -nE 's/^ *got: *(sha256-[^ ]+)$/\1/p' <<<"$out" | tail -n1)
   if [ -z "$hash" ]; then
     printf '%s\n' "$out" >&2
@@ -78,6 +94,11 @@ for dep in "${deps[@]}"; do
   jq --arg k "$key" --arg h "$hash" '.hashes[$k] = $h' "$release_file" >"$release_file.tmp"
   mv "$release_file.tmp" "$release_file"
 done
+
+if ! cmp -s "$release_file" "$destination"; then
+  cp "$release_file" "$destination.tmp"
+  mv "$destination.tmp" "$destination"
+fi
 
 if [ "$old_version" = "$version" ]; then
   echo "fluxer: already at $version"

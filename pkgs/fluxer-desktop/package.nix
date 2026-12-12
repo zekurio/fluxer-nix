@@ -38,6 +38,8 @@
 
   # Loaded with dlopen() at runtime.
   libGL,
+  libayatana-appindicator,
+  libdbusmenu-gtk3,
   libnotify,
   libpulseaudio,
   libsecret,
@@ -49,6 +51,7 @@
   xdg-utils,
 
   # Extra Chromium/Fluxer switches, e.g. "--enable-features=VaapiVideoEncoder".
+  # A list preserves argument boundaries. Strings retain the old shell syntax.
   commandLineArgs ? "",
   # Keep the client on the renderer bundled with this package. Upstream
   # otherwise downloads newer renderer modules into the user's data directory.
@@ -93,7 +96,7 @@ let
     ]
     ++ lib.optionals (commandLineArgs != "") [
       "--add-flags"
-      commandLineArgs
+      (if builtins.isList commandLineArgs then lib.escapeShellArgs commandLineArgs else commandLineArgs)
     ];
 in
 stdenv.mkDerivation {
@@ -149,6 +152,8 @@ stdenv.mkDerivation {
   runtimeDependencies = map lib.getLib (
     [
       libGL
+      libayatana-appindicator
+      libdbusmenu-gtk3
       libnotify
       libpulseaudio
       libsecret

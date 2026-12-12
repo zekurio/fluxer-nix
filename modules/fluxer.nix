@@ -210,6 +210,22 @@ in
         message = "services.fluxer.settings and services.fluxer.secrets take environment variable names, such as FLUXER_SUDO_MODE_SECRET.";
       }
       {
+        assertion =
+          cfg.domain == null
+          ||
+            builtins.match "[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*" cfg.domain
+            != null;
+        message = "services.fluxer.domain must be a lowercase hostname without a scheme, port or path.";
+      }
+      {
+        assertion =
+          if cfg.publicOrigin == null then
+            cfg.domain == null
+          else
+            builtins.match "https?://[^/[:space:]?#@]+" cfg.publicOrigin != null;
+        message = "services.fluxer.publicOrigin must be an HTTP(S) origin without a path or trailing slash.";
+      }
+      {
         assertion = cfg.enable -> cfg.domain != null;
         message = "services.fluxer.enable needs services.fluxer.domain.";
       }
@@ -218,10 +234,11 @@ in
     services.fluxer = {
       # Shared by the services; upstream's compose file and Helm chart derive
       # them from the public origin.
-      settings = lib.mkIf (cfg.domain != null) (
+      settings = lib.mkIf (cfg.domain != null && cfg.publicOrigin != null) (
         mapAttrs (_: lib.mkDefault) {
           FLUXER_ENV = "production";
           FLUXER_SELF_HOSTED = true;
+          FLUXER_INSTALL_METHOD = "systemd";
           FLUXER_BASE_DOMAIN = cfg.domain;
           FLUXER_PUBLIC_ORIGIN = cfg.publicOrigin;
           FLUXER_APP_ENDPOINT = cfg.publicOrigin;

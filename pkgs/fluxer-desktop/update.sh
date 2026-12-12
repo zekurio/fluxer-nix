@@ -28,6 +28,10 @@ for system in $(jq -r '.platforms | keys[]' "$sources"); do
   v=$(jq -r .version <<<"$latest")
   sha256=$(jq -r .files.tar_gz.sha256 <<<"$latest")
 
+  if [[ ! $v =~ ^[0-9]+[.][0-9]+[.][0-9]+$ || ! $sha256 =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Invalid release metadata for $arch" >&2
+    exit 1
+  fi
   if [[ -z $version ]]; then
     version=$v
   elif [[ $v != "$version" ]]; then
@@ -46,15 +50,19 @@ for system in $(jq -r '.platforms | keys[]' "$sources"); do
   hashes[$system]=$(nix --extra-experimental-features nix-command hash convert --hash-algo sha256 --to sri "$sha256")
 done
 
-if [[ $version == "$current" ]]; then
-  echo "fluxer-desktop is already at $version"
-  exit 0
-fi
-
 updated=$(jq --arg v "$version" '.version = $v' "$sources")
 for system in "${!hashes[@]}"; do
   updated=$(jq --arg s "$system" --arg h "${hashes[$system]}" '.platforms[$s].hash = $h' <<<"$updated")
 done
-printf '%s\n' "$updated" >"$sources"
+if [[ $version == "$current" ]]; then
+  if ! jq -e --argjson updated "$updated" '. == $updated' "$sources" >/dev/null; then
+    echo "Refusing to replace pinned digests for $version" >&2
+    exit 1
+  fi
+  echo "fluxer-desktop is already at $version"
+  exit 0
+fi
+printf '%s\n' "$updated" >"$sources.tmp"
+mv "$sources.tmp" "$sources"
 
 echo "fluxer-desktop: $current -> $version"

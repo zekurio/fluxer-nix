@@ -51,7 +51,7 @@ stdenvNoCC.mkDerivation {
   meta = {
     description = "Static assets of a Fluxer instance";
     homepage = "https://fluxer.app";
-    license = lib.licenses.agpl3Plus;
+    license = lib.licenses.cc-by-sa-40;
     platforms = lib.platforms.all;
   };
 }

@@ -7,6 +7,7 @@
     ./livekit.nix
     ./secrets.nix
     ./services.nix
+    ./storage.nix
     ./tunnel.nix
   ];
 }

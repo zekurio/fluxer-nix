@@ -93,7 +93,7 @@ pkgs.testers.runNixOSTest {
     };
 
   testScript = ''
-    import base64, hashlib, hmac, json
+    import base64, hashlib, hmac, json, re
 
     secret = "${secret}"
 
@@ -103,7 +103,7 @@ pkgs.testers.runNixOSTest {
     voice.wait_for_unit("fluxer-env-probe.service")
 
     voice.wait_for_unit("livekit.service")
-    voice.wait_for_open_port(7880)
+    voice.wait_for_open_port(7880, timeout=60)
 
     with subtest("key file"):
         voice.succeed("test \"$(stat -c %a /run/fluxer-livekit/keys.json)\" = 600")
@@ -131,6 +131,18 @@ pkgs.testers.runNixOSTest {
         assert claims["iss"] == "fluxer", claims
         body_hash = base64.b64encode(hashlib.sha256(request["body"].encode()).digest()).decode()
         assert claims["sha256"] == body_hash, claims
+
+    with subtest("publish and subscribe to media over WebRTC"):
+        report = voice.succeed(
+            f"timeout 45 lk load-test --url http://127.0.0.1:7880 --api-key fluxer --api-secret {secret} "
+            "--room media --duration 8s --audio-publishers 1 --video-publishers 1 "
+            "--video-resolution low --video-codec vp8 --subscribers 1 2>&1"
+        )
+        # lk can exit successfully even if the subscriber got no media.
+        for kind in ("audio", "video"):
+            packets = re.search(rf"│\s*{kind}\s*│\s*(\d+)", report)
+            assert packets and int(packets[1]) > 0, report
+            print(f"Subscriber received {packets[1]} {kind} packets")
 
     with subtest("rebuilding the key file restarts LiveKit"):
         before = voice.succeed("systemctl show -P MainPID livekit.service").strip()

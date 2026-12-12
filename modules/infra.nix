@@ -17,6 +17,7 @@ let
     ;
 
   cfg = config.services.fluxer;
+  ready = import ./ready.nix { inherit lib pkgs; };
   mapDefaults = lib.mapAttrs (_: lib.mkDefault);
 
   createLocally =
@@ -29,6 +30,7 @@ let
     };
 
   inherit (cfg) s3;
+  useS3 = cfg.storage.backend == "s3";
   seaweed = s3.seaweedfs;
   weed = lib.getExe' seaweed.package "weed";
 
@@ -128,7 +130,12 @@ in
     };
 
     valkey = {
-      createLocally = createLocally "Valkey";
+      createLocally = mkOption {
+        type = types.bool;
+        description = "Run a standalone Valkey for Fluxer.";
+        default = cfg.enable && cfg.kvMode == "standalone";
+        defaultText = lib.literalMD "Enabled for a whole instance with standalone Valkey";
+      };
       port = mkOption {
         type = types.port;
         default = 6379;
@@ -250,8 +257,8 @@ in
       seaweedfs = {
         enable = mkOption {
           type = types.bool;
-          default = cfg.enable;
-          defaultText = literalExpression "config.services.fluxer.enable";
+          default = cfg.enable && useS3;
+          defaultText = lib.literalMD "Enabled for a whole instance with S3 storage";
           description = "Run SeaweedFS on this host as the S3 store, and create the buckets.";
         };
         package = lib.mkPackageOption pkgs "seaweedfs" { };
@@ -288,8 +295,8 @@ in
       services.fluxer = {
         generate = {
           FLUXER_SEARCH_API_KEY = "hex32";
-          FLUXER_S3_SECRET_ACCESS_KEY = "hex32";
         }
+        // lib.optionalAttrs useS3 { FLUXER_S3_SECRET_ACCESS_KEY = "hex32"; }
         // lib.optionalAttrs cfg.nats.createLocally { FLUXER_NATS_AUTH_TOKEN = "hex32"; }
         # Read by Valkey itself; the services get it inside FLUXER_KV_URL.
         // lib.optionalAttrs cfg.valkey.createLocally { FLUXER_KV_PASSWORD = "hex32"; }
@@ -306,20 +313,24 @@ in
             FLUXER_POSTGRES_PORT = cfg.postgres.port;
             FLUXER_POSTGRES_DATABASE = cfg.postgres.database;
             FLUXER_POSTGRES_USERNAME = cfg.postgres.user;
-            FLUXER_KV_URL = cfg.valkey.url;
             FLUXER_NATS_URL = cfg.nats.url;
             FLUXER_NATS_JETSTREAM_URL = cfg.nats.url;
             FLUXER_SVC_NATS_URL = cfg.nats.url;
             FLUXER_SEARCH_ENGINE = "meilisearch";
             FLUXER_SEARCH_URL = cfg.search.url;
-            FLUXER_S3_ENDPOINT = s3.endpoint;
-            FLUXER_S3_REGION = s3.region;
-            FLUXER_S3_FORCE_PATH_STYLE = s3.forcePathStyle;
-            FLUXER_S3_ACCESS_KEY_ID = s3.accessKeyId;
+            # The filesystem backend uses the same bucket names as directory
+            # names. The API and proxy have different defaults.
             FLUXER_S3_BUCKET_CDN = s3.buckets.cdn;
             FLUXER_S3_BUCKET_UPLOADS = s3.buckets.uploads;
             FLUXER_S3_BUCKET_REPORTS = s3.buckets.reports;
             FLUXER_S3_BUCKET_HARVESTS = s3.buckets.harvests;
+          }
+          // lib.optionalAttrs (cfg.kvMode != "postgres") { FLUXER_KV_URL = cfg.valkey.url; }
+          // lib.optionalAttrs useS3 {
+            FLUXER_S3_ENDPOINT = s3.endpoint;
+            FLUXER_S3_REGION = s3.region;
+            FLUXER_S3_FORCE_PATH_STYLE = s3.forcePathStyle;
+            FLUXER_S3_ACCESS_KEY_ID = s3.accessKeyId;
           }
           // lib.optionalAttrs (s3.publicEndpoint != null) {
             FLUXER_S3_PUBLIC_ENDPOINT = s3.publicEndpoint;
@@ -328,12 +339,18 @@ in
             FLUXER_POSTGRES_SSL = false;
             # Peer authentication over the socket. The API refuses a production
             # configuration without a password unless it is given a URL.
-            FLUXER_POSTGRES_URL = "postgresql://${cfg.postgres.user}@${lib.escapeURL cfg.postgres.host}/${cfg.postgres.database}";
+            FLUXER_POSTGRES_URL = "postgresql://${cfg.postgres.user}@${lib.escapeURL cfg.postgres.host}${
+              lib.optionalString (cfg.postgres.port != 5432) ":${toString cfg.postgres.port}"
+            }/${cfg.postgres.database}";
           }
         );
       };
 
       assertions = [
+        {
+          assertion = !composeKvUrl || builtins.match "rediss?://[^@[:space:]]+" cfg.valkey.url != null;
+          message = "With services.fluxer.valkey.passwordFile give a redis:// or rediss:// URL without credentials.";
+        }
         {
           assertion =
             shared
@@ -360,11 +377,10 @@ in
 
       systemd.services.fluxer-kv-url = mkIf composeKvUrl {
         description = "Put together the Fluxer key-value URL";
-        wantedBy = [
-          "fluxer.target"
-          "fluxer-api.service"
-          "fluxer-worker.service"
-        ];
+        wantedBy = [ "fluxer.target" ];
+        requiredBy =
+          lib.optional cfg.api.enable "fluxer-api.service"
+          ++ lib.optional cfg.worker.enable "fluxer-worker.service";
         partOf = [ "fluxer.target" ];
         before = [
           "fluxer-api.service"
@@ -382,7 +398,9 @@ in
           LoadCredential = [ "password:${cfg.valkey.passwordFile}" ];
         };
         script = ''
+          set -o pipefail
           password=$(head -n 1 "$CREDENTIALS_DIRECTORY/password" | ${jq} -Rj @uri)
+          test -n "$password" || { echo "Empty Valkey password" >&2; exit 1; }
           printf '%s://:%s@%s' ${lib.escapeShellArg (lib.head kvUrl)} "$password" \
             ${lib.escapeShellArg (lib.concatStringsSep "://" (lib.tail kvUrl))} >${kvUrlFile}
         '';
@@ -393,6 +411,7 @@ in
     (mkIf cfg.postgres.createLocally {
       services.postgresql = {
         enable = true;
+        settings.port = lib.mkDefault cfg.postgres.port;
         ensureDatabases = [ cfg.postgres.database ];
         ensureUsers = [
           {
@@ -515,6 +534,8 @@ in
         serviceConfig = {
           Slice = lib.mkDefault "system-fluxer.slice";
           LoadCredential = lib.optional (natsToken != null) "token:${natsToken}";
+          # Type=simple reports started before JetStream accepts requests.
+          ExecStartPost = ready "fluxer-nats" "http://127.0.0.1:8222/healthz";
           RuntimeDirectory = "fluxer-nats";
           RuntimeDirectoryMode = "0700";
           ExecStartPre = pkgs.writeShellScript "fluxer-nats-config" ''
@@ -613,8 +634,8 @@ in
         after = [
           "fluxer-seaweedfs.service"
         ]
-        ++ lib.optional cfg.generateSecrets "fluxer-secrets.service";
-        requires = [ "fluxer-seaweedfs.service" ];
+        ++ afterSecrets;
+        requires = [ "fluxer-seaweedfs.service" ] ++ afterSecrets;
         path = [
           pkgs.coreutils
           pkgs.gnugrep
@@ -624,7 +645,7 @@ in
           RemainAfterExit = true;
           DynamicUser = true;
           Slice = "system-fluxer.slice";
-          LoadCredential = [ "secret:${s3Secret}" ];
+          LoadCredential = lib.optional (s3Secret != null) "secret:${s3Secret}";
         };
         script = ''
           master=127.0.0.1:${toString seaweed.masterPort}

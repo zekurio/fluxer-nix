@@ -44,12 +44,39 @@ let
   };
 
   # A whole instance on one host.
-  instance = eval {
+  instance = eval (import ../examples/one-host.nix);
+
+  compact = eval {
     services.fluxer = {
       enable = true;
       domain = "chat.example.com";
+      storage.backend = "filesystem";
+      kvMode = "postgres";
+      worker.enableCron = false;
+      gateway.statusPort = 0;
+      postgres.port = 5544;
+      edge.trustedProxies = [ ];
+      livekit.bindAddresses = [
+        "127.0.0.1"
+        "10.0.0.2"
+      ];
     };
   };
+  invalid = failed (eval {
+    services.fluxer = {
+      enable = true;
+      domain = "https://chat.example.com";
+      publicOrigin = "https://chat.example.com/";
+      storage.backend = "filesystem";
+      s3.seaweedfs.enable = true;
+      kvMode = "postgres";
+      valkey.createLocally = true;
+      gateway.statusPort = 8080;
+      livekit.tcpPort = 7880;
+      secrets.FLUXER_VAPID_PUBLIC_KEY = "/run/keys/public";
+      worker.secrets."bad name" = "/run/keys/worker";
+    };
+  });
 
   # A whole instance under the operator's own user and group.
   ownUser = eval {
@@ -225,6 +252,62 @@ let
   throws = value: !(builtins.tryEval (builtins.deepSeq value value)).success;
 
   results = {
+    "invalid combinations explain which options conflict" =
+      lib.all (part: lib.any (lib.hasInfix part) invalid)
+        [
+          "lowercase hostname"
+          "trailing slash"
+          "storage.backend"
+          "kvMode"
+          "conflicting service ports"
+          "tcpPort"
+          "VAPID_PRIVATE_KEY"
+          "service settings and secrets"
+        ];
+    "compact storage skips SeaweedFS and Valkey and shares the object directory" =
+      failed compact == [ ]
+      && !(compact.systemd.services ? fluxer-seaweedfs)
+      && !(compact.systemd.services ? redis-fluxer)
+      && !(compact.systemd.services ? fluxer-kv-url)
+      && !((env compact "api") ? FLUXER_KV_URL)
+      && !(compact.services.fluxer.secretFiles ? FLUXER_S3_SECRET_ACCESS_KEY)
+      && (env compact "api").FLUXER_KV_MODE == "postgres"
+      && (env compact "media-proxy").FLUXER_MEDIA_PROXY_STORAGE_BACKEND == "local"
+      &&
+        (env compact "media-proxy").FLUXER_MEDIA_PROXY_STORAGE_ROOT == (env compact "api")
+        .FLUXER_STORAGE_ROOT
+      && lib.all (name: lib.elem "fluxer-objects.service" (unit compact name).requires) [
+        "api"
+        "worker"
+        "media-proxy"
+      ];
+    "advanced hosts can change local ports, voice binding and worker scheduling" =
+      compact.services.postgresql.settings.port == 5544
+      && lib.hasSuffix ":5544/fluxer" (env compact "worker").FLUXER_POSTGRES_URL
+      && (env compact "gateway").FLUXER_GATEWAY_STATUS_PORT == "0"
+      && (env compact "worker").FLUXER_API_WORKER_ENABLE_CRON_SCHEDULER == "false"
+      &&
+        compact.services.livekit.settings.bind_addresses == [
+          "127.0.0.1"
+          "10.0.0.2"
+        ]
+      && !lib.hasInfix "trusted_proxies" compact.services.caddy.globalConfig;
+    "the worker waits for the local API and NATS readiness is checked" =
+      lib.elem "fluxer-api.service" (unit instance "worker").after
+      && instance.systemd.services.nats.serviceConfig ? ExecStartPost
+      && (unit instance "snowflakes").serviceConfig ? ExecStartPost
+      && (unit instance "worker").serviceConfig.RestrictSUIDSGID;
+    "the one-host example opens the edge and voice ports only" =
+      lib.all (port: lib.elem port instance.networking.firewall.allowedTCPPorts) [
+        80
+        443
+        7881
+      ]
+      && lib.all (port: lib.elem port instance.networking.firewall.allowedUDPPorts) [
+        443
+        7882
+      ]
+      && !lib.elem 7880 instance.networking.firewall.allowedTCPPorts;
     "API host has no failed assertions" = failed apiHost == [ ];
     "API host renders the LiveKit settings" =
       lib.filterAttrs (n: _: lib.hasPrefix "FLUXER_LIVEKIT_" n) apiHost.services.fluxer.environment == {
