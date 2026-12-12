@@ -33,15 +33,22 @@ pkgs.runCommand "fluxer-runtime"
     grep -F 'x-scheme-handler/fluxer' "$entry"
     grep -F -- --fluxer-disable-module-updates ${apps.default.program}
 
-    # Load the native addons in the shipped Electron, without a display.
-    cd ${desktop}/opt/fluxer-desktop/resources/app.asar.unpacked/node_modules/@fluxer
+    # Ubuntu runners restrict user namespaces. Only the offline debug probe
+    # inside the Nix build sandbox may skip Chromium's nested sandbox.
+    if grep -Fq -- --no-sandbox ${apps.default.program}; then
+      echo "The installed desktop launcher must keep Chromium sandboxing enabled" >&2
+      exit 1
+    fi
     export HOME=$TMPDIR
-    ${apps.default.program} --ozone-platform=headless --disable-gpu --fluxer-debug-info > "$TMPDIR/debug" 2>&1 || {
+    ${apps.default.program} --no-sandbox --ozone-platform=headless --disable-gpu --fluxer-debug-info > "$TMPDIR/debug" 2>&1 || {
       cat "$TMPDIR/debug"
       exit 1
     }
     grep -F "Stable Desktop ${desktop.version}" "$TMPDIR/debug"
     grep -F 'disableModuleUpdates=true' "$TMPDIR/debug"
+
+    # Load the native addons in the shipped Electron, without a display.
+    cd ${desktop}/opt/fluxer-desktop/resources/app.asar.unpacked/node_modules/@fluxer
     ELECTRON_RUN_AS_NODE=1 ../../../../fluxer -e '
       for (const file of process.argv.slice(1)) require(file);
     ' "$PWD"/{linux-audio-capture,linux-portals,linux-notifications,linux-evdev,linux-input-hook,system-hunspell,platform-info,webauthn}/*.node
