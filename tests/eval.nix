@@ -93,8 +93,8 @@ let
     };
   };
 
-  # An instance with a password in its key-value URL and an SMTP password,
-  # which no service but the API claims.
+  # An instance with a password in its key-value URL, an SMTP password, which
+  # no service but the API claims, and the media proxy's key rings.
   withExtraSecrets = eval {
     services.fluxer = {
       enable = true;
@@ -102,6 +102,8 @@ let
       secrets = {
         FLUXER_KV_URL = "/run/secrets/kv-url";
         FLUXER_EMAIL_SMTP_PASSWORD = "/run/secrets/smtp";
+        FLUXER_MEDIA_PROXY_INTERNAL_KEYS = "/run/secrets/media-internal-keys";
+        FLUXER_MEDIA_PROXY_URL_SIGNING_KEYS = "/run/secrets/media-url-signing-keys";
       };
     };
   };
@@ -360,6 +362,26 @@ let
     "the users service gets the pseudonym secret" = lib.elem "FLUXER_PROFILE_PSEUDONYM_SECRET" (
       credentials instance "users"
     );
+    "every service that signs media URLs gets a key to sign with" =
+      let
+        signers = [
+          "api"
+          "gifs"
+          "media-proxy"
+          "messages"
+          "unfurl"
+          "worker"
+        ];
+      in
+      servicesWith instance "FLUXER_MEDIA_PROXY_SECRET_KEY" == signers
+      && servicesWith withExtraSecrets "FLUXER_MEDIA_PROXY_URL_SIGNING_KEYS" == signers
+      &&
+        servicesWith withExtraSecrets "FLUXER_MEDIA_PROXY_INTERNAL_KEYS" == [
+          "api"
+          "media-proxy"
+          "unfurl"
+          "worker"
+        ];
     "a secret replaces the setting of its name" =
       failed withExtraSecrets == [ ]
       && (env withExtraSecrets "api") ? FLUXER_KV_URL_FILE
