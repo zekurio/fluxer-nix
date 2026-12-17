@@ -38,10 +38,10 @@ your local store and configured substituters.
 
 [CI](../.github/workflows/ci.yml) builds every package through `checks`
 on both architectures. The runtime check requires every app launcher to
-live in a package output. A trusted build on main pushes the non-upstream
-paths from the checked output closures directly to Cloudflare R2 over S3
-multipart upload. This step must succeed even if the build used existing
-store paths. Pull requests don't get the upload credentials.
+live in a package output. A trusted build on main pushes the checked output
+closures directly to Cloudflare R2 over S3 multipart upload. This step must
+succeed even if the build used existing store paths. Pull requests don't get
+the upload credentials.
 
 A package listed in CI can still miss the cache. Check the revision,
 architecture and nixpkgs lock. Overriding a package or building through

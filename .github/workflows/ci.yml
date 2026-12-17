@@ -76,9 +76,8 @@ jobs:
             | tee "$RUNNER_TEMP/fluxer-paths"
           test -s "$RUNNER_TEMP/fluxer-paths"
 
-      # Push every non-upstream path in the checked output closures directly
-      # to R2 over S3 multipart. This step must succeed before the update
-      # workflow advances main.
+      # Push the checked output closures directly to R2 over S3 multipart.
+      # This step must succeed before the update workflow advances main.
       - name: Publish checked outputs
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash
@@ -100,21 +99,9 @@ jobs:
           printf '%s' "$NIX_SIGNING_KEY" > "$key_file"
           trap 'rm -f "$key_file"' EXIT
 
-          mapfile -t paths < <(
-            xargs -r nix path-info --recursive --sigs < "$RUNNER_TEMP/fluxer-paths" \
-              | awk '!/cache\.nixos\.org-1:/ && $1 !~ /\.drv$/ { print $1 }' \
-              | sort -u
-          )
-
-          if [ "${#paths[@]}" -eq 0 ]; then
-            echo "No non-upstream store paths to publish."
-            exit 0
-          fi
-
-          echo "Publishing ${#paths[@]} store path(s) to R2..."
-          nix copy --no-recursive \
-            --to "s3://nix-cache/zekurio?endpoint=04de66ad96a4d9db030547f44899566f.r2.cloudflarestorage.com&region=auto&compression=zstd&multipart-upload=true&multipart-chunk-size=33554432&secret-key=$key_file" \
-            "${paths[@]}"
+          nix copy --stdin \
+            --to "s3://nix-cache/zekurio?endpoint=https://04de66ad96a4d9db030547f44899566f.r2.cloudflarestorage.com&region=auto&compression=zstd&multipart-upload=true&multipart-chunk-size=33554432&secret-key=$key_file" \
+            < "$RUNNER_TEMP/fluxer-paths"
 
           # Keep nix-cache-info populated and fresh under the 30-day R2
           # lifecycle rule as long as builds continue publishing.
