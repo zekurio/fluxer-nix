@@ -46,8 +46,10 @@ let
     "KV_URL"
     "LIVEKIT_API_SECRET"
     "MEDIA_PROXY_ATTACHMENT_URL_SECRETS_BASE64"
+    "MEDIA_PROXY_INTERNAL_KEYS"
     "MEDIA_PROXY_SECRET_KEY"
     "MEDIA_PROXY_UPLOAD_RELAY_SECRET_BASE64"
+    "MEDIA_PROXY_URL_SIGNING_KEYS"
     "NATS_AUTH_TOKEN"
     "POSTGRES_PASSWORD"
     "POSTGRES_URL"
@@ -64,6 +66,13 @@ let
     "CASSANDRA_PASSWORD"
     "POSTGRES_PASSWORD"
     "POSTGRES_URL"
+  ];
+  # What signs media URLs: the key ring if it is set, else the legacy key.
+  # MEDIA_PROXY_INTERNAL_KEYS stands in for the legacy key the same way, for
+  # requests to the media proxy.
+  urlSigningKeys = [
+    "MEDIA_PROXY_SECRET_KEY"
+    "MEDIA_PROXY_URL_SIGNING_KEYS"
   ];
 
   svcSettings = name: port: {
@@ -236,8 +245,10 @@ let
       };
       secrets = fluxer [
         "MEDIA_PROXY_ATTACHMENT_URL_SECRETS_BASE64"
+        "MEDIA_PROXY_INTERNAL_KEYS"
         "MEDIA_PROXY_SECRET_KEY"
         "MEDIA_PROXY_UPLOAD_RELAY_SECRET_BASE64"
+        "MEDIA_PROXY_URL_SIGNING_KEYS"
         "S3_SECRET_ACCESS_KEY"
         "S3_SESSION_TOKEN"
         "S3_FALLBACK_SECRET_ACCESS_KEY"
@@ -315,10 +326,12 @@ let
 
     gifs = svc "gifs" "Fluxer GIF search" {
       settings.FLUXER_GIFS_SHARD_CACHE_MAX_BYTES = 134217728;
-      secrets = [ "MEDIA_PROXY_SECRET_KEY" ];
+      secrets = urlSigningKeys;
     };
     messages = svc "messages" "Fluxer message storage" {
       settings.FLUXER_POSTGRES_MAX_CONNECTIONS = 20;
+      # It signs the media URLs of the messages it returns.
+      secrets = [ "MEDIA_PROXY_ATTACHMENT_URL_SECRETS_BASE64" ] ++ urlSigningKeys;
       database = true;
     };
     snowflakes = svc "snowflakes" "Fluxer ID allocation" { };
@@ -327,9 +340,10 @@ let
       secrets = [
         "ACTIVITYPUB_SIGNING_KEY_BASE64"
         "KLIPY_API_KEY"
-        "MEDIA_PROXY_SECRET_KEY"
+        "MEDIA_PROXY_INTERNAL_KEYS"
         "YOUTUBE_API_KEY"
-      ];
+      ]
+      ++ urlSigningKeys;
     };
     users = svc "users" "Fluxer user service" {
       settings.FLUXER_POSTGRES_MAX_CONNECTIONS = 20;
