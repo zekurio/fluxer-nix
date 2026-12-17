@@ -29,7 +29,7 @@ The overlay exposes the named packages on your own nixpkgs.
 nix build --dry-run .#fluxer-desktop
 ```
 
-The script queries Attic for the exact package paths on both Linux
+The script queries the binary cache for the exact package paths on both Linux
 architectures. It groups aliases. `signed` means the matching narinfo
 lists a signature under the name `zekurio`. Nix verifies the signature
 when substituting with the [configured public key](../README.md#binary-cache).
@@ -38,10 +38,10 @@ your local store and configured substituters.
 
 [CI](../.github/workflows/ci.yml) builds every package through `checks`
 on both architectures. The runtime check requires every app launcher to
-live in a package output. A trusted build on main sends the output paths
-and their closures to Attic. This step must succeed even if the build
-used existing store paths. The Attic action also tries to upload new
-build dependencies at job exit. Pull requests don't get the upload token.
+live in a package output. A trusted build on main pushes the non-upstream
+paths from the checked output closures directly to Cloudflare R2 over S3
+multipart upload. This step must succeed even if the build used existing
+store paths. Pull requests don't get the upload credentials.
 
 A package listed in CI can still miss the cache. Check the revision,
 architecture and nixpkgs lock. Overriding a package or building through
