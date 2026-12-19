@@ -1,13 +1,13 @@
 {
-  "version": "2026.1213.22759",
+  "version": "2026.1219.40327",
   "platforms": {
     "x86_64-linux": {
       "arch": "x64",
-      "hash": "sha256-3CxFGXgyiJni8s+GBCTgqR5qg00qMbL4894w+aGPAVs="
+      "hash": "sha256-hH0G+M1Trl7BKgz9ezcy3HVgOJN426AtPSbVOH+YEhg="
     },
     "aarch64-linux": {
       "arch": "arm64",
-      "hash": "sha256-uJ5chvKMXcBs2D6fxWxcQGs4SkdViEtyVPPi3rzLKvc="
+      "hash": "sha256-OWOdTi5MfYOo62KEAV1bxT1pvCwkF+ikudsJDT4JIYs="
     }
   }
 }
