@@ -1,8 +1,8 @@
 {
-  "version": "2026.1219.53529",
-  "rev": "6dc12999e91363d9abc8ebc83612d1cbd1181894",
+  "version": "2026.1220.24258",
+  "rev": "de43884dd11279b4bd647fbe62efaa41d4745817",
   "hashes": {
-    "src": "sha256-asW1IT1l+0lEPQufK0oRqQW74GlLzffBXr+Gf/LpVuI=",
+    "src": "sha256-XGx9nIp+ZtJW0wLld9dGsqlY+HcwKHfOsrMUkreRRv4=",
     "cargoDeps": "sha256-zmYy+ZSDle539Rfbr+2sXxXD7YngWgjso8w2qmCWAO8=",
     "apiPnpmDeps": "sha256-YfVZA9Hn2UtheWYr7YkjBv0kaZ0V4aO8KaBjOy2Yozk=",
     "webPnpmDeps": "sha256-a/a0YhEEu3NBuMCC9VcwOGwqMtUznv08KWpusk9CS44=",
