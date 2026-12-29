@@ -658,24 +658,30 @@ in
             else
               ''ttl_rule="fs.configure -locationPrefix=/buckets/${s3.buckets.uploads}/ -ttl=${seaweed.uploadsTtl} -apply"''
           }
+          # The master can answer a list request before writes are ready.
+          # Recheck the buckets after any timeout, including partial creates.
           for attempt in $(seq 1 60); do
-            listed=$(echo "s3.bucket.list" | shell) || { sleep 2; continue; }
+            if [ "$attempt" -gt 1 ]; then sleep 2; fi
+            step="listing buckets"
+            listed=$(echo "s3.bucket.list" | shell) || continue
             missing=""
             for b in $buckets; do
               echo "$listed" | grep -q "^[[:space:]]*$b[[:space:]]" || missing="$missing $b"
             done
             if [ -z "$missing" ]; then
-              echo "s3.configure -user=fluxer -access_key=${s3.accessKeyId} -secret_key=$secret -actions=Admin,Read,Write,List,Tagging -apply" | shell >/dev/null
-              echo "$ttl_rule" | shell >/dev/null
+              step="configuring the S3 identity"
+              echo "s3.configure -user=fluxer -access_key=${s3.accessKeyId} -secret_key=$secret -actions=Admin,Read,Write,List,Tagging -apply" | shell >/dev/null || continue
+              step="configuring uploads expiry"
+              echo "$ttl_rule" | shell >/dev/null || continue
               echo "buckets ready"
               exit 0
             fi
             for b in $missing; do
-              echo "s3.bucket.create -name $b" | shell >/dev/null
+              step="creating bucket $b"
+              echo "s3.bucket.create -name $b" | shell >/dev/null || break
             done
-            sleep 2
           done
-          echo "could not create the buckets:$missing" >&2
+          echo "SeaweedFS initialization failed while $step" >&2
           exit 1
         '';
       };
